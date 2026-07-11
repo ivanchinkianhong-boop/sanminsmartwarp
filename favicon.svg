@@ -1,0 +1,772 @@
+import { useState, useEffect, useRef, useCallback } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { useLocation } from "wouter";
+import {
+  ArrowLeft, Search, UserPlus, UserCheck, X, Send,
+  Users, MessageCircle, Check, Clock, UserMinus,
+  ChevronRight, Bell, RefreshCcw, Wifi, WifiOff, Info,
+  Mail, GraduationCap,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/lib/auth";
+import { useAvatar } from "@/hooks/useAvatar";
+import {
+  getFriends, getFriendRequests, getSentRequests, sendFriendRequest,
+  acceptFriendRequest, declineFriendRequest, cancelSentRequest, removeFriend,
+  isFriend, hasSentRequest, getMessages, saveMessages, markAllRead, addFriendDirect,
+  getUnreadCount, getLastMessage,
+  type Friend, type FriendRequest, type FriendMessage,
+} from "@/lib/friends";
+import { wsClient, type WsEvent, type WsMessage } from "@/lib/wsClient";
+import { fireMessageNotif, fireFriendRequestNotif, fireFriendAcceptedNotif } from "@/lib/notifications";
+
+function UserAvatar({ name, email, size = "md" }: { name: string; email?: string; size?: "sm" | "md" | "lg" }) {
+  const photo = useAvatar(email);
+  const dim = size === "sm" ? "w-7 h-7 text-xs" : size === "lg" ? "w-11 h-11 text-base" : "w-9 h-9 text-sm";
+  if (photo) {
+    return <img src={photo} alt={name} className={`${dim} rounded-full object-cover flex-shrink-0`} />;
+  }
+  return (
+    <div className={`${dim} rounded-full bg-primary/20 flex items-center justify-center font-bold text-primary flex-shrink-0`}>
+      {name[0]?.toUpperCase()}
+    </div>
+  );
+}
+
+type SearchResult = {
+  email: string;
+  name: string;
+  classGrade: string;
+  status: "friend" | "sent" | "incoming" | "none";
+  incomingReq?: FriendRequest;
+};
+
+function wsToLocal(msg: WsMessage): FriendMessage {
+  const d = new Date(msg.time);
+  const t = d.toLocaleTimeString("en-MY", { hour: "2-digit", minute: "2-digit", hour12: true });
+  return { id: parseInt(msg.id) || Date.now(), fromEmail: msg.from, text: msg.text, time: `Today ${t}`, read: msg.read };
+}
+
+function ProfileModal({
+  friend,
+  onClose,
+  onMessage,
+}: {
+  friend: Friend;
+  onClose: () => void;
+  onMessage: () => void;
+}) {
+  const photo = useAvatar(friend.email);
+  const bio = (() => {
+    try {
+      const accounts: { email: string; bio?: string }[] = JSON.parse(
+        localStorage.getItem("smart_swap_accounts") ?? "[]"
+      );
+      return accounts.find((a) => a.email.toLowerCase() === friend.email.toLowerCase())?.bio;
+    } catch { return undefined; }
+  })();
+
+  return (
+    <>
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        className="fixed inset-0 z-[200] bg-black/40 backdrop-blur-sm"
+        onClick={onClose}
+      />
+      <motion.div
+        initial={{ opacity: 0, y: 60, scale: 0.97 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: 60, scale: 0.97 }}
+        transition={{ type: "spring", damping: 28, stiffness: 320 }}
+        className="fixed bottom-0 left-0 right-0 z-[201] sm:inset-0 sm:flex sm:items-center sm:justify-center sm:p-6"
+      >
+        <div className="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full sm:max-w-sm overflow-hidden">
+          <div className="h-24 bg-gradient-to-br from-primary/30 via-primary/10 to-transparent relative">
+            <button
+              onClick={onClose}
+              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-black/10 hover:bg-black/20 flex items-center justify-center transition-colors"
+            >
+              <X size={15} className="text-white" />
+            </button>
+          </div>
+          <div className="relative flex flex-col items-center -mt-14 px-6 pb-6">
+            <div className="w-24 h-24 rounded-full ring-4 ring-white shadow-lg overflow-hidden flex-shrink-0 bg-primary/20 flex items-center justify-center">
+              {photo ? (
+                <img src={photo} alt={friend.name} className="w-full h-full object-cover" />
+              ) : (
+                <span className="text-4xl font-extrabold text-primary">
+                  {friend.name[0]?.toUpperCase()}
+                </span>
+              )}
+            </div>
+            <h2 className="mt-3 text-xl font-extrabold text-foreground text-center">{friend.name}</h2>
+            <div className="mt-4 w-full space-y-2.5">
+              <div className="flex items-center gap-3 px-4 py-2.5 bg-muted/50 rounded-xl">
+                <GraduationCap size={15} className="text-primary flex-shrink-0" />
+                <span className="text-sm text-foreground">{friend.classGrade || "—"}</span>
+              </div>
+              <div className="flex items-center gap-3 px-4 py-2.5 bg-muted/50 rounded-xl">
+                <Mail size={15} className="text-primary flex-shrink-0" />
+                <span className="text-sm text-foreground truncate">{friend.email}</span>
+              </div>
+              {bio && (
+                <div className="px-4 py-2.5 bg-muted/50 rounded-xl">
+                  <p className="text-xs font-semibold text-muted-foreground mb-1">About 关于</p>
+                  <p className="text-sm text-foreground leading-relaxed">{bio}</p>
+                </div>
+              )}
+            </div>
+            <div className="mt-5 w-full flex gap-3">
+              <Button className="flex-1 gap-2" onClick={onMessage}>
+                <MessageCircle size={15} /> Message 发消息
+              </Button>
+              <button
+                onClick={onClose}
+                className="px-4 py-2 rounded-xl border border-border text-sm font-medium text-muted-foreground hover:bg-muted/50 transition-colors"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      </motion.div>
+    </>
+  );
+}
+
+export default function Friends() {
+  const { user, allAccounts, isLoggedIn } = useAuth();
+  const [, navigate] = useLocation();
+
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [requests, setRequests] = useState<FriendRequest[]>([]);
+  const [selectedFriend, setSelectedFriend] = useState<Friend | null>(null);
+  const selectedFriendRef = useRef<Friend | null>(null);
+  const [messages, setMessages] = useState<FriendMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [wsOnline, setWsOnline] = useState(false);
+  const [profileFriend, setProfileFriend] = useState<Friend | null>(null);
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [showSearch, setShowSearch] = useState(false);
+  const [mobilePanel, setMobilePanel] = useState<"list" | "chat">("list");
+  const [unreadMap, setUnreadMap] = useState<Record<string, number>>({});
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const reload = useCallback(() => {
+    if (!user?.email) return;
+    const f = getFriends(user.email);
+    setFriends(f);
+    setRequests(getFriendRequests(user.email));
+    const map: Record<string, number> = {};
+    for (const fr of f) map[fr.email] = getUnreadCount(user.email, fr.email, user.email);
+    setUnreadMap(map);
+  }, [user?.email]);
+
+  useEffect(() => { reload(); }, [reload]);
+
+  useEffect(() => {
+    const handler = () => reload();
+    window.addEventListener("focus", handler);
+    return () => window.removeEventListener("focus", handler);
+  }, [reload]);
+
+  useEffect(() => {
+    selectedFriendRef.current = selectedFriend;
+  }, [selectedFriend]);
+
+  useEffect(() => {
+    if (!user?.email) return;
+    wsClient.connect(user.email, user.name, user.classGrade);
+
+    const unsub = wsClient.subscribe((event: WsEvent) => {
+      switch (event.type) {
+        case "auth_ok":
+          setWsOnline(true);
+          break;
+        case "message": {
+          const incomingMsg = event.msg;
+          const localMsg = wsToLocal(incomingMsg);
+          const openFriend = selectedFriendRef.current;
+          const isActiveChat = openFriend?.email === incomingMsg.from;
+          if (isActiveChat) {
+            setMessages((prev) => [...prev, { ...localMsg, read: true }]);
+          } else {
+            fireMessageNotif(incomingMsg.from, incomingMsg.text, incomingMsg.from);
+            setUnreadMap((prev) => ({ ...prev, [incomingMsg.from]: (prev[incomingMsg.from] ?? 0) + 1 }));
+          }
+          const existing = getMessages(user.email, incomingMsg.from);
+          saveMessages(user.email, incomingMsg.from, [...existing, localMsg]);
+          reload();
+          break;
+        }
+        case "friend_request": {
+          const req = event.request;
+          sendFriendRequest(user.email, {
+            email: req.fromEmail, name: req.fromName, classGrade: req.fromClassGrade,
+          });
+          fireFriendRequestNotif(req.fromName);
+          reload();
+          break;
+        }
+        case "friend_accepted": {
+          addFriendDirect(user.email, event.by);
+          addFriendDirect(event.by.email, { email: user.email, name: user.name, classGrade: user.classGrade });
+          fireFriendAcceptedNotif(event.by.name);
+          reload();
+          break;
+        }
+        default:
+          break;
+      }
+    });
+
+    const onClose = () => setWsOnline(false);
+    wsClient.subscribe((e) => { if (e.type === "auth_ok") setWsOnline(true); return; });
+
+    return () => {
+      unsub();
+      onClose();
+      wsClient.disconnect();
+    };
+  }, [user?.email, user?.name, user?.classGrade, reload]);
+
+  useEffect(() => {
+    if (!selectedFriend || !user?.email) return;
+    const msgs = getMessages(user.email, selectedFriend.email);
+    setMessages(msgs);
+    markAllRead(user.email, selectedFriend.email, user.email);
+    setUnreadMap((prev) => ({ ...prev, [selectedFriend.email]: 0 }));
+  }, [selectedFriend, user?.email]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  async function doSearch(q: string) {
+    setSearchQuery(q);
+    if (!q.trim() || !user?.email) { setSearchResults([]); return; }
+
+    const lower = q.toLowerCase();
+    const incomingMap: Record<string, FriendRequest> = {};
+    for (const r of requests) incomingMap[r.fromEmail] = r;
+
+    const localAccounts = allAccounts()
+      .filter((a) => a.email !== user.email)
+      .filter((a) => a.name.toLowerCase().includes(lower) || a.email.toLowerCase().includes(lower));
+
+    let apiAccounts: { email: string; name: string; classGrade: string }[] = [];
+    try {
+      const res = await fetch(
+        `/api/chat/users?q=${encodeURIComponent(q)}&exclude=${encodeURIComponent(user.email)}`
+      );
+      if (res.ok) apiAccounts = await res.json() as typeof apiAccounts;
+    } catch {}
+
+    const seen = new Set<string>();
+    const merged: { email: string; name: string; classGrade: string }[] = [];
+    for (const a of [...localAccounts, ...apiAccounts]) {
+      if (!seen.has(a.email)) { seen.add(a.email); merged.push(a); }
+    }
+
+    const results: SearchResult[] = merged.slice(0, 10).map((a) => {
+      if (isFriend(user.email, a.email)) return { ...a, status: "friend" as const };
+      if (incomingMap[a.email]) return { ...a, status: "incoming" as const, incomingReq: incomingMap[a.email] };
+      if (hasSentRequest(user.email, a.email)) return { ...a, status: "sent" as const };
+      return { ...a, status: "none" as const };
+    });
+    setSearchResults(results);
+  }
+
+  function handleSendRequest(result: SearchResult) {
+    if (!user?.email) return;
+    sendFriendRequest(result.email, { email: user.email, name: user.name, classGrade: user.classGrade });
+    wsClient.send({ type: "send_friend_request", to: result.email });
+    void doSearch(searchQuery);
+    reload();
+  }
+
+  function handleCancelRequest(result: SearchResult) {
+    if (!user?.email) return;
+    cancelSentRequest(user.email, result.email);
+    void doSearch(searchQuery);
+    reload();
+  }
+
+  function handleAccept(req: FriendRequest) {
+    if (!user?.email) return;
+    acceptFriendRequest(user.email, user.name, user.classGrade, req);
+    wsClient.send({ type: "accept_friend_request", from: req.fromEmail });
+    reload();
+    void doSearch(searchQuery);
+  }
+
+  function handleDecline(req: FriendRequest) {
+    if (!user?.email) return;
+    declineFriendRequest(user.email, req.fromEmail);
+    wsClient.send({ type: "decline_friend_request", from: req.fromEmail });
+    reload();
+    void doSearch(searchQuery);
+  }
+
+  function handleAcceptFromSearch(result: SearchResult) {
+    if (!result.incomingReq) return;
+    handleAccept(result.incomingReq);
+  }
+
+  function handleSelectFriend(fr: Friend) {
+    setSelectedFriend(fr);
+    setMobilePanel("chat");
+    setTimeout(() => inputRef.current?.focus(), 100);
+  }
+
+  function handleRemoveFriend(fr: Friend) {
+    if (!user?.email) return;
+    removeFriend(user.email, fr.email);
+    if (selectedFriend?.email === fr.email) setSelectedFriend(null);
+    reload();
+  }
+
+  function handleSend() {
+    if (!draft.trim() || !user?.email || !selectedFriend) return;
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString("en-MY", { hour: "2-digit", minute: "2-digit", hour12: true });
+    const msg: FriendMessage = {
+      id: Date.now(),
+      fromEmail: user.email,
+      text: draft.trim(),
+      time: `Today ${timeStr}`,
+      read: false,
+    };
+    const updated = [...messages, msg];
+    setMessages(updated);
+    saveMessages(user.email, selectedFriend.email, updated);
+    wsClient.send({ type: "send_message", to: selectedFriend.email, text: draft.trim() });
+    setDraft("");
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent) {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSend(); }
+  }
+
+  if (!isLoggedIn) {
+    return (
+      <div className="min-h-screen bg-background flex flex-col items-center justify-center gap-4 p-6">
+        <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center">
+          <Users size={32} className="text-primary" />
+        </div>
+        <h2 className="text-xl font-bold">Sign in to see your friends</h2>
+        <p className="text-muted-foreground text-sm text-center">Log in to add friends and chat with your classmates.</p>
+        <Button onClick={() => navigate("/")}>Go to Home</Button>
+      </div>
+    );
+  }
+
+  const totalUnread = Object.values(unreadMap).reduce((a, b) => a + b, 0);
+
+  return (
+    <div className="h-screen flex flex-col bg-background overflow-hidden">
+      {/* Top nav */}
+      <div className="flex-none bg-white border-b border-border z-10">
+        <div className="max-w-6xl mx-auto px-4 h-14 flex items-center gap-3">
+          <button
+            onClick={() => navigate("/")}
+            className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <ArrowLeft size={16} />
+            <span className="hidden sm:inline">Home</span>
+          </button>
+          <span className="text-border">|</span>
+          <div className="flex items-center gap-2 font-bold text-base">
+            <Users size={16} className="text-primary" />
+            <span>Friends</span>
+            <span className="text-sm text-muted-foreground font-normal">好友</span>
+          </div>
+          {totalUnread > 0 && (
+            <span className="ml-1 min-w-[20px] h-5 bg-red-500 text-white text-[11px] font-bold rounded-full flex items-center justify-center px-1.5">
+              {totalUnread}
+            </span>
+          )}
+          <div className="ml-auto flex items-center gap-2">
+            <span title={wsOnline ? "Connected — messages deliver in real-time" : "Offline — messages saved locally"} className={`flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-full ${wsOnline ? "bg-green-100 text-green-700" : "bg-muted text-muted-foreground"}`}>
+              {wsOnline ? <Wifi size={11} /> : <WifiOff size={11} />}
+              <span className="hidden sm:inline">{wsOnline ? "Live" : "Offline"}</span>
+            </span>
+            <button
+              onClick={() => { setShowSearch((v) => !v); setTimeout(() => searchRef.current?.focus(), 60); }}
+              className="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 transition-colors"
+            >
+              <UserPlus size={14} />
+              <span className="hidden sm:inline">Add Friend</span>
+              <span className="sm:hidden">Add</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Search overlay */}
+      <AnimatePresence>
+        {showSearch && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 bg-black/30 z-30"
+              onClick={() => { setShowSearch(false); setSearchQuery(""); setSearchResults([]); }}
+            />
+            <motion.div
+              initial={{ opacity: 0, y: -10, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -10, scale: 0.97 }}
+              transition={{ duration: 0.18 }}
+              className="fixed top-16 left-1/2 -translate-x-1/2 w-full max-w-md z-40 px-4"
+            >
+              <div className="bg-white rounded-2xl shadow-2xl border border-border overflow-hidden">
+                <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
+                  <Search size={16} className="text-muted-foreground flex-shrink-0" />
+                  <input
+                    ref={searchRef}
+                    value={searchQuery}
+                    onChange={(e) => doSearch(e.target.value)}
+                    placeholder="Search by name or email... 搜索好友"
+                    className="flex-1 text-sm outline-none bg-transparent placeholder:text-muted-foreground/60"
+                  />
+                  {searchQuery && (
+                    <button onClick={() => { setSearchQuery(""); setSearchResults([]); }}>
+                      <X size={14} className="text-muted-foreground" />
+                    </button>
+                  )}
+                </div>
+                {searchResults.length > 0 ? (
+                  <ul>
+                    {searchResults.map((r) => (
+                      <li key={r.email} className="flex items-center gap-3 px-4 py-3 border-b border-border/60 last:border-b-0 hover:bg-muted/30 transition-colors">
+                        <UserAvatar name={r.name} email={r.email} size="md" />
+                        <div className="flex-1 min-w-0">
+                          <p className="font-semibold text-sm truncate">{r.name}</p>
+                          <p className="text-xs text-muted-foreground">{r.classGrade}</p>
+                        </div>
+                        {r.status === "friend" && (
+                          <span className="flex items-center gap-1 text-xs text-green-600 font-semibold bg-green-50 px-2 py-1 rounded-lg">
+                            <UserCheck size={12} /> Friends
+                          </span>
+                        )}
+                        {r.status === "sent" && (
+                          <button
+                            onClick={() => handleCancelRequest(r)}
+                            className="flex items-center gap-1 text-xs text-amber-600 font-semibold bg-amber-50 px-2 py-1 rounded-lg hover:bg-amber-100 transition-colors"
+                          >
+                            <Clock size={12} /> Pending
+                          </button>
+                        )}
+                        {r.status === "incoming" && (
+                          <div className="flex gap-1.5">
+                            <button
+                              onClick={() => handleAcceptFromSearch(r)}
+                              className="flex items-center gap-1 text-xs text-white font-semibold bg-primary px-2.5 py-1 rounded-lg hover:bg-primary/90 transition-colors"
+                            >
+                              <Check size={12} /> Accept
+                            </button>
+                            <button
+                              onClick={() => r.incomingReq && handleDecline(r.incomingReq)}
+                              className="flex items-center gap-1 text-xs text-muted-foreground border border-border px-2 py-1 rounded-lg hover:bg-muted/50 transition-colors"
+                            >
+                              <X size={12} />
+                            </button>
+                          </div>
+                        )}
+                        {r.status === "none" && (
+                          <button
+                            onClick={() => handleSendRequest(r)}
+                            className="flex items-center gap-1 text-xs text-primary font-semibold border border-primary/30 bg-primary/5 px-2.5 py-1 rounded-lg hover:bg-primary/10 transition-colors"
+                          >
+                            <UserPlus size={12} /> Add
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                ) : searchQuery.trim() ? (
+                  <div className="py-8 text-center text-sm text-muted-foreground">
+                    No students found for &ldquo;{searchQuery}&rdquo;
+                  </div>
+                ) : (
+                  <div className="py-6 text-center text-sm text-muted-foreground">
+                    Type a name or email to search 输入姓名搜索
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* Main body */}
+      <div className="flex-1 flex overflow-hidden">
+        {/* Left panel — friends list */}
+        <div className={`w-full md:w-80 lg:w-96 flex-shrink-0 flex flex-col border-r border-border bg-white overflow-hidden ${mobilePanel === "chat" ? "hidden md:flex" : "flex"}`}>
+          {/* Pending requests */}
+          {requests.length > 0 && (
+            <div className="border-b border-border">
+              <div className="px-4 py-2.5 bg-amber-50 flex items-center gap-2">
+                <Bell size={13} className="text-amber-500 flex-shrink-0" />
+                <span className="text-xs font-bold text-amber-700">Friend Requests 好友申请 ({requests.length})</span>
+              </div>
+              {requests.map((req) => (
+                <motion.div
+                  key={req.fromEmail}
+                  initial={{ opacity: 0, x: -12 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  className="flex items-center gap-3 px-4 py-3 border-b border-border/60 last:border-b-0"
+                >
+                  <UserAvatar name={req.fromName} email={req.fromEmail} size="md" />
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-sm">{req.fromName}</p>
+                    <p className="text-xs text-muted-foreground">{req.fromClassGrade}</p>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      onClick={() => handleAccept(req)}
+                      className="w-7 h-7 rounded-full bg-primary flex items-center justify-center text-white hover:bg-primary/90 transition-colors"
+                      title="Accept"
+                    >
+                      <Check size={13} />
+                    </button>
+                    <button
+                      onClick={() => handleDecline(req)}
+                      className="w-7 h-7 rounded-full border border-border flex items-center justify-center text-muted-foreground hover:bg-muted/50 transition-colors"
+                      title="Decline"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                </motion.div>
+              ))}
+            </div>
+          )}
+
+          {/* Friends list */}
+          <div className="flex-1 overflow-y-auto">
+            {friends.length === 0 ? (
+              <div className="flex flex-col items-center justify-center h-full gap-4 px-6 py-12 text-center">
+                <div className="w-14 h-14 rounded-full bg-muted flex items-center justify-center">
+                  <Users size={26} className="text-muted-foreground/40" />
+                </div>
+                <div>
+                  <p className="font-semibold text-foreground/70">No friends yet 还没有好友</p>
+                  <p className="text-xs text-muted-foreground mt-1">Click &ldquo;Add Friend&rdquo; above to find classmates</p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5"
+                  onClick={() => { setShowSearch(true); setTimeout(() => searchRef.current?.focus(), 60); }}
+                >
+                  <UserPlus size={13} /> Find Friends
+                </Button>
+              </div>
+            ) : (
+              <div className="divide-y divide-border/60">
+                {friends.map((fr) => {
+                  const last = getLastMessage(user!.email, fr.email);
+                  const unread = unreadMap[fr.email] ?? 0;
+                  const isActive = selectedFriend?.email === fr.email;
+                  return (
+                    <motion.div
+                      key={fr.email}
+                      whileHover={{ x: 2 }}
+                      className={`w-full flex items-center gap-3 px-4 py-3.5 text-left transition-colors ${
+                        isActive ? "bg-primary/8 border-l-2 border-primary" : "hover:bg-muted/40"
+                      }`}
+                    >
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setProfileFriend(fr); }}
+                        className="relative flex-shrink-0 focus:outline-none"
+                        title="View profile"
+                      >
+                        <UserAvatar name={fr.name} email={fr.email} size="md" />
+                        {unread > 0 && (
+                          <span className="absolute -top-1 -right-1 min-w-[16px] h-4 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1">
+                            {unread}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        onClick={() => handleSelectFriend(fr)}
+                        className="flex-1 min-w-0 text-left"
+                      >
+                        <div className="flex items-center justify-between">
+                          <p className={`text-sm truncate ${unread > 0 ? "font-bold" : "font-semibold"}`}>{fr.name}</p>
+                          {last && <span className="text-[10px] text-muted-foreground flex-shrink-0 ml-2">{last.time.split(" ").pop()}</span>}
+                        </div>
+                        <p className="text-xs text-muted-foreground">{fr.classGrade}</p>
+                        {last && (
+                          <p className={`text-xs mt-0.5 truncate ${unread > 0 ? "text-foreground font-medium" : "text-muted-foreground"}`}>
+                            {last.fromEmail === user?.email ? "You: " : ""}{last.text}
+                          </p>
+                        )}
+                      </button>
+                      <button
+                        onClick={() => setProfileFriend(fr)}
+                        className="flex-shrink-0 w-7 h-7 flex items-center justify-center rounded-lg text-muted-foreground/50 hover:text-primary hover:bg-primary/10 transition-colors"
+                        title="View profile"
+                      >
+                        <Info size={14} />
+                      </button>
+                    </motion.div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right panel — chat */}
+        <div className={`flex-1 flex flex-col overflow-hidden ${mobilePanel === "list" ? "hidden md:flex" : "flex"}`}>
+          {selectedFriend ? (
+            <>
+              {/* Chat header */}
+              <div className="flex-none h-14 px-4 border-b border-border bg-white flex items-center gap-3">
+                <button
+                  className="md:hidden mr-1 text-muted-foreground hover:text-foreground"
+                  onClick={() => setMobilePanel("list")}
+                >
+                  <ArrowLeft size={18} />
+                </button>
+                <button
+                  onClick={() => setProfileFriend(selectedFriend)}
+                  className="flex items-center gap-3 flex-1 min-w-0 text-left hover:opacity-80 transition-opacity"
+                  title="View profile"
+                >
+                  <UserAvatar name={selectedFriend.name} email={selectedFriend.email} size="md" />
+                  <div className="flex-1 min-w-0">
+                    <p className="font-bold text-sm">{selectedFriend.name}</p>
+                    <p className="text-xs text-muted-foreground">{selectedFriend.classGrade}</p>
+                  </div>
+                </button>
+                <button
+                  onClick={() => {
+                    if (confirm(`Remove ${selectedFriend.name} as friend?`)) {
+                      handleRemoveFriend(selectedFriend);
+                    }
+                  }}
+                  className="flex items-center gap-1 text-xs text-muted-foreground hover:text-red-500 transition-colors px-2 py-1.5 rounded-lg hover:bg-red-50"
+                  title="Remove friend"
+                >
+                  <UserMinus size={13} />
+                  <span className="hidden sm:inline">Remove</span>
+                </button>
+              </div>
+
+              {/* Messages area */}
+              <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-muted/20">
+                {messages.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center h-full gap-3 text-center">
+                    <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center">
+                      <MessageCircle size={22} className="text-primary" />
+                    </div>
+                    <p className="text-sm text-muted-foreground">Start chatting with {selectedFriend.name}!</p>
+                    <p className="text-xs text-muted-foreground/60">开始聊天吧 😊</p>
+                  </div>
+                ) : (
+                  messages.map((msg, i) => {
+                    const isMe = msg.fromEmail === user?.email;
+                    const showTime = i === 0 || messages[i - 1].time !== msg.time;
+                    return (
+                      <div key={msg.id}>
+                        {showTime && (
+                          <div className="flex justify-center my-2">
+                            <span className="text-[10px] text-muted-foreground bg-muted px-2.5 py-0.5 rounded-full">{msg.time}</span>
+                          </div>
+                        )}
+                        <motion.div
+                          initial={{ opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.15 }}
+                          className={`flex ${isMe ? "justify-end" : "justify-start"} items-end gap-2`}
+                        >
+                          {!isMe && <UserAvatar name={selectedFriend.name} email={selectedFriend.email} size="sm" />}
+                          <div
+                            className={`max-w-[72%] px-4 py-2.5 rounded-2xl text-sm leading-relaxed shadow-sm ${
+                              isMe
+                                ? "bg-primary text-primary-foreground rounded-br-sm"
+                                : "bg-white text-foreground rounded-bl-sm border border-border/60"
+                            }`}
+                          >
+                            {msg.text}
+                          </div>
+                        </motion.div>
+                      </div>
+                    );
+                  })
+                )}
+                <div ref={bottomRef} />
+              </div>
+
+              {/* Input area */}
+              <div className="flex-none bg-white border-t border-border px-4 py-3">
+                <div className="flex items-center gap-2 bg-muted/50 rounded-2xl px-4 py-2.5 border border-border focus-within:border-primary transition-colors">
+                  <input
+                    ref={inputRef}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    placeholder={`Message ${selectedFriend.name}...`}
+                    className="flex-1 text-sm bg-transparent outline-none placeholder:text-muted-foreground/60"
+                    maxLength={500}
+                  />
+                  <button
+                    onClick={handleSend}
+                    disabled={!draft.trim()}
+                    className="w-8 h-8 rounded-full bg-primary disabled:bg-muted flex items-center justify-center text-white disabled:text-muted-foreground transition-colors flex-shrink-0"
+                  >
+                    <Send size={14} />
+                  </button>
+                </div>
+                <p className="text-[10px] text-muted-foreground mt-1.5 text-center">
+                  Press Enter to send · 按 Enter 发送
+                </p>
+              </div>
+            </>
+          ) : (
+            /* Empty state */
+            <div className="flex-1 flex flex-col items-center justify-center gap-5 text-center px-8">
+              <div className="w-20 h-20 rounded-full bg-primary/8 flex items-center justify-center">
+                <MessageCircle size={36} className="text-primary/40" />
+              </div>
+              <div>
+                <p className="text-lg font-bold text-foreground/70">Select a friend to chat</p>
+                <p className="text-sm text-muted-foreground mt-1">选择好友开始聊天</p>
+              </div>
+              {friends.length === 0 && (
+                <Button
+                  size="sm"
+                  className="gap-1.5 mt-2"
+                  onClick={() => { setShowSearch(true); setTimeout(() => searchRef.current?.focus(), 60); }}
+                >
+                  <UserPlus size={13} /> Add your first friend
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Friend profile modal */}
+      <AnimatePresence>
+        {profileFriend && (
+          <ProfileModal
+            friend={profileFriend}
+            onClose={() => setProfileFriend(null)}
+            onMessage={() => { setProfileFriend(null); handleSelectFriend(profileFriend); }}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

@@ -1,0 +1,1213 @@
+import { useState, useEffect } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { useLocation } from "wouter";
+import {
+  BookOpen,
+  Search,
+  ShieldCheck,
+  RefreshCcw,
+  MessageCircle,
+  ArrowRight,
+  GraduationCap,
+  Star,
+  Filter,
+  Tag,
+  MapPin,
+  ChevronDown,
+  X,
+  BookMarked,
+  Heart,
+  ExternalLink,
+  Library,
+  LogOut,
+  PlusCircle,
+  Settings,
+  Users,
+  Camera,
+  UserCircle2,
+  Shield,
+  Megaphone,
+  AlertCircle,
+  Info,
+  CheckCircle2,
+  TriangleAlert,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { getAvatar } from "@/lib/conversations";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { useAuth } from "@/lib/auth";
+import { AuthModal } from "@/components/AuthModal";
+import { getAllBooks, type UnifiedBook } from "@/lib/books";
+import { getActiveAnnouncements, type Announcement } from "@/lib/admin";
+import { addBuyerMessage } from "@/lib/conversations";
+
+import heroImg from "@/assets/hero-illustration.png";
+import booksImg from "@/assets/books-stack.png";
+
+const fadeInUp = {
+  hidden: { opacity: 0, y: 30 },
+  visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: "easeOut" as const } }
+};
+
+const staggerContainer = {
+  hidden: { opacity: 0 },
+  visible: {
+    opacity: 1,
+    transition: { staggerChildren: 0.12 }
+  }
+};
+
+type Book = UnifiedBook;
+
+const SUBJECTS = ["All", "Mathematics", "Biology", "Physics", "Chemistry", "Chinese", "History", "English", "Commerce", "Moral", "Geography", "Science"];
+const GRADES = ["All", "Junior 1", "Junior 2", "Junior 3", "Senior 1", "Senior 2", "Senior 3"];
+const CONDITIONS = ["All", "Like New", "Good", "Fair"];
+
+const conditionColor: Record<string, string> = {
+  "Like New": "bg-green-100 text-green-800",
+  "Good": "bg-blue-100 text-blue-800",
+  "Fair": "bg-yellow-100 text-yellow-800"
+};
+
+function StarRating({ rating }: { rating: number }) {
+  return (
+    <div className="flex items-center gap-0.5">
+      {[1, 2, 3, 4, 5].map((s) => (
+        <Star
+          key={s}
+          size={12}
+          className={s <= rating ? "fill-amber-400 text-amber-400" : "fill-muted text-muted"}
+        />
+      ))}
+    </div>
+  );
+}
+
+function ContactDialog({ book, open, onClose }: { book: Book; open: boolean; onClose: () => void }) {
+  const { user } = useAuth();
+  const [message, setMessage] = useState("");
+  const [sent, setSent] = useState(false);
+
+  function handleSend() {
+    if (!message.trim()) return;
+    addBuyerMessage(
+      book.id,
+      book.title,
+      book.titleCN,
+      book.subject,
+      book.grade,
+      book.condition,
+      book.isFree ? "FREE" : book.price,
+      book.cover ?? "bg-primary/5",
+      book.seller,
+      user?.name ?? "You",
+      book.location,
+      book.rating ?? 5,
+      message.trim(),
+    );
+    setSent(true);
+    setTimeout(() => {
+      setSent(false);
+      setMessage("");
+      onClose();
+    }, 1800);
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => { if (!v) onClose(); }}>
+      <DialogContent className="max-w-md" data-testid="dialog-contact">
+        <DialogHeader>
+          <DialogTitle className="text-lg">Contact Seller 联系卖家</DialogTitle>
+          <DialogDescription className="text-sm text-muted-foreground">
+            Send a message to <span className="font-semibold text-foreground">{book.seller}</span> about this book.
+          </DialogDescription>
+        </DialogHeader>
+
+        {/* Book summary */}
+        <div className={`flex items-center gap-3 p-3 rounded-xl ${book.cover} border border-border/40`}>
+          <BookMarked size={28} className="text-foreground/30 flex-shrink-0" />
+          <div className="min-w-0">
+            <p className="font-semibold text-sm leading-snug truncate">{book.title}</p>
+            <p className="text-xs text-muted-foreground">{book.grade} · {book.subject} · {book.condition}</p>
+          </div>
+          <div className="ml-auto font-bold text-sm flex-shrink-0">
+            {book.isFree ? <span className="text-primary">FREE</span> : <span>RM {book.price}</span>}
+          </div>
+        </div>
+
+        {/* Seller info */}
+        <div className="flex items-center gap-3 px-1">
+          <div className="w-9 h-9 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-sm">
+            {book.seller[0]}
+          </div>
+          <div>
+            <p className="font-semibold text-sm">{book.seller}</p>
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <MapPin size={10} />
+              <span>{book.location}</span>
+              <span className="mx-1">·</span>
+              <StarRating rating={book.rating ?? 0} />
+            </div>
+          </div>
+          <div className="ml-auto">
+            <span className="text-xs px-2 py-0.5 rounded-full bg-green-100 text-green-700 font-medium">Verified</span>
+          </div>
+        </div>
+
+        {/* Message box */}
+        {sent ? (
+          <div className="flex flex-col items-center gap-2 py-4 text-center">
+            <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center text-primary text-2xl">
+              ✓
+            </div>
+            <p className="font-semibold text-sm">Message sent!</p>
+            <p className="text-xs text-muted-foreground">{book.seller} will reply on campus.</p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <textarea
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              placeholder={`Hi ${book.seller}, I'm interested in your "${book.title}". Is it still available?`}
+              rows={3}
+              className="w-full px-3 py-2.5 rounded-xl border border-border bg-muted/40 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition"
+              data-testid="input-message"
+            />
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" className="flex-1" onClick={onClose} data-testid="btn-cancel">
+                Cancel
+              </Button>
+              <Button size="sm" className="flex-1" onClick={handleSend} disabled={!message.trim()} data-testid="btn-send">
+                Send Message 发送
+              </Button>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function BookCard({ book, index }: { book: Book; index: number }) {
+  const [liked, setLiked] = useState(false);
+  const [showContact, setShowContact] = useState(false);
+  const [, navigate] = useLocation();
+
+  return (
+    <>
+      <motion.div
+        key={book.id}
+        variants={fadeInUp}
+        custom={index}
+        layout
+        whileHover={{ y: -4 }}
+        className="bg-white rounded-2xl border border-border shadow-sm hover:shadow-md transition-all duration-300 overflow-hidden flex flex-col cursor-pointer"
+        onClick={() => navigate(`/book/${book.id}`)}
+        data-testid={`card-book-${book.id}`}
+      >
+        {/* Cover */}
+        <div className={`relative h-36 ${book.cover ?? "bg-muted"} flex items-center justify-center overflow-hidden`}>
+          {book.photos && book.photos.length > 0 ? (
+            <img
+              src={book.photos[0]}
+              alt={book.title}
+              className="w-full h-full object-cover"
+              onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
+            />
+          ) : (
+            <BookMarked size={48} className="text-foreground/20" />
+          )}
+          {book.isFree && (
+            <div className="absolute top-3 left-3 bg-primary text-primary-foreground text-xs font-bold px-2.5 py-1 rounded-full shadow">
+              FREE
+            </div>
+          )}
+          {book.photos && book.photos.length > 0 && (
+            <div className="absolute bottom-2 right-2 bg-black/50 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded-full flex items-center gap-1">
+              <Camera size={9} />{book.photos.length}
+            </div>
+          )}
+          <button
+            onClick={(e) => { e.stopPropagation(); setLiked((l) => !l); }}
+            className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/80 backdrop-blur-sm flex items-center justify-center shadow hover:scale-110 transition-transform"
+            data-testid={`btn-like-${book.id}`}
+          >
+            <Heart size={15} className={liked ? "fill-red-500 text-red-500" : "text-muted-foreground"} />
+          </button>
+        </div>
+
+        {/* Content */}
+        <div className="p-4 flex flex-col flex-1">
+          <h3 className="font-bold text-sm leading-snug line-clamp-2 mb-1" data-testid={`text-title-${book.id}`}>
+            {book.title}
+          </h3>
+          <p className="text-xs text-muted-foreground mb-2">{book.titleCN}</p>
+          <p className="text-xs text-muted-foreground line-clamp-2 mb-3 flex-1">{book.description}</p>
+
+          <div className="flex flex-wrap gap-1.5 mb-3">
+            <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${conditionColor[book.condition] ?? "bg-muted text-muted-foreground"}`}>
+              {book.condition}
+            </span>
+            <span className="text-xs px-2 py-0.5 rounded-full bg-muted text-muted-foreground font-medium">
+              {book.subject}
+            </span>
+            <span className="text-xs px-2 py-0.5 rounded-full bg-muted text-muted-foreground font-medium">
+              {book.grade}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 text-xs text-muted-foreground mb-3">
+            <MapPin size={11} />
+            <span>{book.location}</span>
+            <span className="mx-1">·</span>
+            <span className="font-medium text-foreground">{book.seller}</span>
+            <span className="mx-1">·</span>
+            <StarRating rating={book.rating ?? 5} />
+          </div>
+
+          <div className="flex items-center justify-between mt-auto pt-3 border-t border-border">
+            <div className="font-extrabold text-lg" data-testid={`text-price-${book.id}`}>
+              {book.isFree ? <span className="text-primary">FREE</span> : <span>RM {book.price}</span>}
+            </div>
+            <Button
+              size="sm"
+              className="h-8 px-4 text-xs"
+              onClick={(e) => { e.stopPropagation(); setShowContact(true); }}
+              data-testid={`btn-contact-${book.id}`}
+            >
+              Contact 联系
+            </Button>
+          </div>
+        </div>
+      </motion.div>
+
+      <ContactDialog book={book} open={showContact} onClose={() => setShowContact(false)} />
+    </>
+  );
+}
+
+type FreeBook = {
+  title: string;
+  author: string;
+  category: string;
+  price: string;
+  link: string;
+  cover?: string;
+  description?: string;
+};
+
+const CATEGORY_COLORS: Record<string, string> = {
+  Novel: "bg-blue-100 text-blue-800",
+  Mystery: "bg-purple-100 text-purple-800",
+  Fiction: "bg-pink-100 text-pink-800",
+  Horror: "bg-red-100 text-red-800",
+  Adventure: "bg-orange-100 text-orange-800",
+  Strategy: "bg-amber-100 text-amber-800",
+  "Self-Development": "bg-yellow-100 text-yellow-800",
+  Educational: "bg-green-100 text-green-800",
+  Philosophy: "bg-teal-100 text-teal-800",
+};
+
+const BOOK_BG: Record<string, string> = {
+  Novel: "bg-blue-50",
+  Mystery: "bg-purple-50",
+  Fiction: "bg-pink-50",
+  Horror: "bg-red-50",
+  Adventure: "bg-orange-50",
+  Strategy: "bg-amber-50",
+  "Self-Development": "bg-yellow-50",
+  Educational: "bg-green-50",
+  Philosophy: "bg-teal-50",
+};
+
+function FreeLibrary() {
+  const [, navigate] = useLocation();
+  const [books, setBooks] = useState<FreeBook[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [libSearch, setLibSearch] = useState("");
+  const [activeCategory, setActiveCategory] = useState("All");
+
+  useEffect(() => {
+    fetch(`${import.meta.env.BASE_URL}books.json`)
+      .then((r) => r.json())
+      .then((data: FreeBook[]) => {
+        setBooks(data);
+        setLoading(false);
+      })
+      .catch(() => setLoading(false));
+  }, []);
+
+  const categories = ["All", ...Array.from(new Set(books.map((b) => b.category))).sort()];
+
+  const filtered = books.filter((b) => {
+    const q = libSearch.toLowerCase();
+    const matchSearch = !q || b.title.toLowerCase().includes(q) || b.author.toLowerCase().includes(q);
+    const matchCat = activeCategory === "All" || b.category === activeCategory;
+    return matchSearch && matchCat;
+  });
+
+  return (
+    <section id="free-library" className="py-20 bg-white">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+        {/* Header */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
+          <div>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 text-primary text-sm font-semibold mb-3">
+              <Library size={14} />
+              免费图书馆 Free Library
+            </div>
+            <h2 className="text-3xl md:text-4xl font-bold">Read Online for Free</h2>
+            <p className="text-muted-foreground mt-1 text-lg">
+              {books.length} classic and educational books — no account needed.
+            </p>
+          </div>
+          {/* Search */}
+          <div className="relative w-full md:w-72">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="search"
+              value={libSearch}
+              onChange={(e) => setLibSearch(e.target.value)}
+              placeholder="Search title or author..."
+              className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-border bg-muted/40 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition"
+              data-testid="input-library-search"
+            />
+          </div>
+        </div>
+
+        {/* Category pills */}
+        <div className="flex flex-wrap gap-2 mb-8">
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              onClick={() => setActiveCategory(cat)}
+              className={`px-4 py-1.5 rounded-full text-sm font-medium border transition-all duration-150 ${
+                activeCategory === cat
+                  ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                  : "bg-muted text-muted-foreground border-border hover:border-primary/40 hover:text-primary"
+              }`}
+              data-testid={`btn-cat-${cat}`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+
+        {/* Loading */}
+        {loading && (
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div key={i} className="h-48 rounded-2xl bg-muted animate-pulse" />
+            ))}
+          </div>
+        )}
+
+        {/* Empty state */}
+        {!loading && filtered.length === 0 && (
+          <div className="text-center py-20 text-muted-foreground">
+            <BookOpen size={48} className="mx-auto mb-4 opacity-30" />
+            <p className="text-lg font-medium">No books match your search.</p>
+          </div>
+        )}
+
+        {/* Grid */}
+        {!loading && filtered.length > 0 && (
+          <motion.div
+            variants={staggerContainer}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true }}
+            className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5"
+          >
+            {filtered.map((book, idx) => {
+              const globalIdx = books.indexOf(book);
+              return (
+              <motion.div
+                key={idx}
+                variants={fadeInUp}
+                whileHover={{ y: -4 }}
+                className="group bg-white rounded-2xl border border-border shadow-sm hover:shadow-md transition-all duration-300 overflow-hidden flex flex-col cursor-pointer"
+                onClick={() => navigate(`/library/${globalIdx}`)}
+                data-testid={`card-free-book-${idx}`}
+              >
+                {/* Cover */}
+                <div className={`h-36 ${BOOK_BG[book.category] ?? "bg-muted"} flex items-center justify-center relative overflow-hidden`}>
+                  {book.cover ? (
+                    <img
+                      src={book.cover}
+                      alt={book.title}
+                      className="absolute inset-0 w-full h-full object-cover"
+                      onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
+                    />
+                  ) : (
+                    <BookMarked size={40} className="text-foreground/15" />
+                  )}
+                  <div className="absolute top-2 right-2 z-10">
+                    <span className={`text-xs px-2 py-0.5 rounded-full font-semibold shadow-sm ${CATEGORY_COLORS[book.category] ?? "bg-muted text-muted-foreground"}`}>
+                      {book.category}
+                    </span>
+                  </div>
+                  <div className="absolute bottom-2 left-2 z-10 bg-primary text-primary-foreground text-xs font-bold px-2 py-0.5 rounded-full shadow-sm">
+                    FREE
+                  </div>
+                </div>
+
+                {/* Content */}
+                <div className="p-4 flex flex-col flex-1">
+                  <h3 className="font-bold text-sm leading-snug line-clamp-2 mb-1 group-hover:text-primary transition-colors" data-testid={`text-lib-title-${idx}`}>
+                    {book.title}
+                  </h3>
+                  <p className="text-xs text-muted-foreground mb-1">{book.author}</p>
+                  {book.description && (
+                    <p className="text-xs text-muted-foreground line-clamp-2 mb-3 flex-1 leading-relaxed">
+                      {book.description.split("\n")[0]}
+                    </p>
+                  )}
+                  <div className="mt-auto pt-3 border-t border-border flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="flex-1 h-8 text-xs gap-1"
+                      onClick={(e) => { e.stopPropagation(); navigate(`/library/${globalIdx}`); }}
+                      data-testid={`btn-detail-${idx}`}
+                    >
+                      View Details
+                    </Button>
+                    <Button
+                      size="sm"
+                      className="flex-1 h-8 text-xs gap-1"
+                      onClick={(e) => { e.stopPropagation(); window.open(book.link, "_blank", "noopener,noreferrer"); }}
+                      data-testid={`btn-read-${idx}`}
+                    >
+                      Read Now <ExternalLink size={11} />
+                    </Button>
+                  </div>
+                </div>
+              </motion.div>
+              );
+            })}
+          </motion.div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+const ANNOUNCE_ICONS: Record<string, React.ReactNode> = {
+  info: <Info size={14} />,
+  success: <CheckCircle2 size={14} />,
+  warning: <TriangleAlert size={14} />,
+  urgent: <AlertCircle size={14} />,
+};
+
+const ANNOUNCE_STYLES: Record<string, string> = {
+  info: "bg-blue-50 border-blue-200 text-blue-800",
+  success: "bg-green-50 border-green-200 text-green-800",
+  warning: "bg-amber-50 border-amber-200 text-amber-800",
+  urgent: "bg-red-50 border-red-200 text-red-800",
+};
+
+function AnnouncementsBanner() {
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [dismissed, setDismissed] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem("ss_dismissed_announcements") ?? "[]"); } catch { return []; }
+  });
+
+  useEffect(() => {
+    setAnnouncements(getActiveAnnouncements());
+  }, []);
+
+  function dismiss(id: string) {
+    const next = [...dismissed, id];
+    setDismissed(next);
+    localStorage.setItem("ss_dismissed_announcements", JSON.stringify(next));
+  }
+
+  const visible = announcements.filter((a) => !dismissed.includes(a.id));
+  if (visible.length === 0) return null;
+
+  return (
+    <div className="sticky top-16 z-40 w-full">
+      <AnimatePresence>
+        {visible.map((a) => (
+          <motion.div
+            key={a.id}
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className={`flex items-start gap-3 px-4 py-3 border-b ${ANNOUNCE_STYLES[a.type] ?? ANNOUNCE_STYLES.info}`}
+          >
+            <div className="flex-shrink-0 mt-0.5">{ANNOUNCE_ICONS[a.type] ?? ANNOUNCE_ICONS.info}</div>
+            <div className="flex-1 min-w-0">
+              <span className="font-bold text-sm mr-2">{a.title}</span>
+              <span className="text-sm opacity-90">{a.body}</span>
+            </div>
+            <button onClick={() => dismiss(a.id)} className="flex-shrink-0 hover:opacity-60 transition-opacity ml-2">
+              <X size={14} />
+            </button>
+          </motion.div>
+        ))}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+export default function Home() {
+  const { user, isLoggedIn, logout } = useAuth();
+  const [, navigate] = useLocation();
+  const [showAuth, setShowAuth] = useState(false);
+  const [authTab, setAuthTab] = useState<"login" | "signup">("login");
+  const [showUserMenu, setShowUserMenu] = useState(false);
+  const [userAvatar, setUserAvatar] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (user?.email) {
+      setUserAvatar(getAvatar(user.email) || null);
+    } else {
+      setUserAvatar(null);
+    }
+  }, [user?.email, user?.avatar]);
+
+  const [search, setSearch] = useState("");
+  const [subject, setSubject] = useState("All");
+  const [grade, setGrade] = useState("All");
+  const [condition, setCondition] = useState("All");
+  const [showFreeOnly, setShowFreeOnly] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+  const [allBooks, setAllBooks] = useState<Book[]>(() => getAllBooks());
+
+  useEffect(() => {
+    const refresh = () => setAllBooks(getAllBooks());
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, []);
+
+  function openLogin() { setAuthTab("login"); setShowAuth(true); }
+  function openSignup() { setAuthTab("signup"); setShowAuth(true); }
+  function handleStartTrading() {
+    if (isLoggedIn) navigate("/list-book");
+    else openSignup();
+  }
+  function handleLogout() { setShowUserMenu(false); logout(); }
+
+  const filtered = allBooks.filter((b) => {
+    const q = search.toLowerCase();
+    const matchSearch =
+      !q ||
+      b.title.toLowerCase().includes(q) ||
+      b.titleCN.includes(q) ||
+      b.subject.toLowerCase().includes(q) ||
+      b.seller.toLowerCase().includes(q);
+    const matchSubject = subject === "All" || b.subject === subject;
+    const matchGrade = grade === "All" || b.grade === grade;
+    const matchCondition = condition === "All" || b.condition === condition;
+    const matchFree = !showFreeOnly || b.isFree;
+    return matchSearch && matchSubject && matchGrade && matchCondition && matchFree;
+  });
+
+  const activeFilters = [
+    subject !== "All" && subject,
+    grade !== "All" && grade,
+    condition !== "All" && condition,
+    showFreeOnly && "Free Only"
+  ].filter(Boolean) as string[];
+
+  function clearFilters() {
+    setSubject("All");
+    setGrade("All");
+    setCondition("All");
+    setShowFreeOnly(false);
+    setSearch("");
+  }
+
+  return (
+    <div className="min-h-screen bg-background text-foreground overflow-x-hidden font-sans">
+      <AuthModal
+        open={showAuth}
+        defaultTab={authTab}
+        onClose={() => setShowAuth(false)}
+      />
+
+      {/* Navigation */}
+      <nav className="sticky top-0 z-50 w-full bg-background/80 backdrop-blur-md border-b border-border">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center text-primary-foreground">
+              <RefreshCcw size={18} strokeWidth={3} />
+            </div>
+            <span className="font-bold text-xl tracking-tight text-foreground">
+              三民转转 <span className="font-semibold text-muted-foreground ml-1">Smart Swap</span>
+            </span>
+          </div>
+          <div className="hidden md:flex items-center gap-6 text-sm font-medium">
+            <a href="#browse" className="text-muted-foreground hover:text-primary transition-colors">Browse Books</a>
+            <a href="#how-it-works" className="text-muted-foreground hover:text-primary transition-colors">How it works</a>
+            <a href="#features" className="text-muted-foreground hover:text-primary transition-colors">Features</a>
+            <a href="#mission" className="text-muted-foreground hover:text-primary transition-colors">Our Mission</a>
+            <a href="/messages" className="flex items-center gap-1.5 text-primary font-semibold hover:text-primary/80 transition-colors">
+              <MessageCircle size={15} />Messages
+            </a>
+            <a href="/friends" className="flex items-center gap-1.5 text-primary font-semibold hover:text-primary/80 transition-colors">
+              <Users size={15} />Friends
+            </a>
+          </div>
+          <div className="flex items-center gap-3">
+            {isLoggedIn ? (
+              <>
+                <button
+                  onClick={() => navigate("/list-book")}
+                  className="hidden sm:flex items-center gap-1.5 text-sm font-semibold text-primary hover:text-primary/80 transition-colors"
+                >
+                  <PlusCircle size={15} /> List a Book
+                </button>
+                {/* Avatar + dropdown */}
+                <div className="relative">
+                  <button
+                    onClick={() => setShowUserMenu((v) => !v)}
+                    className="flex items-center gap-2 px-2 py-1 rounded-xl hover:bg-muted/50 transition-colors"
+                  >
+                    <div className="w-8 h-8 rounded-full bg-primary overflow-hidden flex items-center justify-center text-white font-bold text-sm flex-shrink-0">
+                      {userAvatar
+                        ? <img src={userAvatar} alt={user?.name} className="w-full h-full object-cover" />
+                        : (user?.name[0] ?? <UserCircle2 size={18} />)
+                      }
+                    </div>
+                    <span className="hidden sm:block text-sm font-medium text-foreground max-w-[80px] truncate">{user?.name}</span>
+                    <ChevronDown size={13} className={`text-muted-foreground transition-transform ${showUserMenu ? "rotate-180" : ""}`} />
+                  </button>
+
+                  <AnimatePresence>
+                    {showUserMenu && (
+                      <>
+                        <div className="fixed inset-0 z-40" onClick={() => setShowUserMenu(false)} />
+                        <motion.div
+                          initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                          transition={{ duration: 0.15 }}
+                          className="absolute right-0 top-full mt-2 w-56 bg-white rounded-2xl shadow-xl border border-border z-50 overflow-hidden"
+                        >
+                          {/* User info header */}
+                          <div className="px-4 py-3 border-b border-border bg-muted/30 flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-full bg-primary overflow-hidden flex items-center justify-center text-white font-bold text-sm flex-shrink-0">
+                              {userAvatar
+                                ? <img src={userAvatar} alt={user?.name} className="w-full h-full object-cover" />
+                                : (user?.name[0] ?? <UserCircle2 size={20} />)
+                              }
+                            </div>
+                            <div className="min-w-0">
+                              <p className="font-bold text-sm truncate">{user?.name}</p>
+                              <p className="text-xs text-muted-foreground truncate">{user?.email}</p>
+                              <p className="text-xs text-primary font-semibold">{user?.classGrade}</p>
+                            </div>
+                          </div>
+                          {/* Menu items */}
+                          {[
+                            { icon: <Settings size={14} />, label: "Account Settings", cn: "账号设置", action: () => { setShowUserMenu(false); navigate("/settings"); } },
+                            { icon: <PlusCircle size={14} />, label: "List a Book", cn: "卖课本", action: () => { setShowUserMenu(false); navigate("/list-book"); } },
+                            { icon: <MessageCircle size={14} />, label: "Messages", cn: "消息", action: () => { setShowUserMenu(false); navigate("/messages"); } },
+                            { icon: <Users size={14} />, label: "Switch Account", cn: "切换账号", action: () => { setShowUserMenu(false); navigate("/settings?tab=switch"); } },
+                            ...(user?.isAdmin ? [{ icon: <Shield size={14} />, label: "Admin Panel", cn: "管理员面板", action: () => { setShowUserMenu(false); navigate("/admin"); } }] : []),
+                          ].map((item) => (
+                            <button
+                              key={item.label}
+                              onClick={item.action}
+                              className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-muted/40 transition-colors border-b border-border/50 last:border-b-0"
+                            >
+                              <span className="text-muted-foreground">{item.icon}</span>
+                              <div>
+                                <p className="text-sm font-medium">{item.label}</p>
+                                <p className="text-[10px] text-muted-foreground">{item.cn}</p>
+                              </div>
+                            </button>
+                          ))}
+                          <button
+                            onClick={handleLogout}
+                            className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-red-50 transition-colors text-red-600"
+                          >
+                            <LogOut size={14} />
+                            <div>
+                              <p className="text-sm font-medium">Log Out</p>
+                              <p className="text-[10px] text-red-400">登出账号</p>
+                            </div>
+                          </button>
+                        </motion.div>
+                      </>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </>
+            ) : (
+              <>
+                <Button variant="ghost" className="hidden sm:inline-flex" onClick={openLogin} data-testid="btn-login">Log In 登录</Button>
+                <Button className="bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm" onClick={handleStartTrading} data-testid="btn-signup">
+                  Start Trading 开始转转
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+      </nav>
+
+      <AnnouncementsBanner />
+
+      {/* Hero Section */}
+      <section className="relative pt-20 pb-24 lg:pt-32 lg:pb-40 overflow-hidden">
+        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full h-full max-w-7xl">
+          <div className="absolute top-20 right-10 w-64 h-64 bg-primary/10 rounded-full blur-3xl"></div>
+          <div className="absolute bottom-20 left-10 w-72 h-72 bg-secondary/10 rounded-full blur-3xl"></div>
+        </div>
+
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+          <div className="grid lg:grid-cols-2 gap-12 lg:gap-8 items-center">
+            <motion.div
+              initial="hidden"
+              animate="visible"
+              variants={staggerContainer}
+              className="max-w-2xl"
+            >
+              <motion.div variants={fadeInUp} className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 text-primary text-sm font-semibold mb-6">
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-primary"></span>
+                </span>
+                For SM Sanmin Students (安顿三民独立中学)
+              </motion.div>
+
+              <motion.h1 variants={fadeInUp} className="text-5xl lg:text-6xl font-extrabold tracking-tight text-foreground leading-[1.1] mb-6">
+                Your Campus <br />
+                <span className="text-primary">Textbook Market</span> <br />
+                Made Simple.
+              </motion.h1>
+
+              <motion.p variants={fadeInUp} className="text-xl text-muted-foreground mb-8 leading-relaxed">
+                告别混乱的 WhatsApp 群组。(Say goodbye to messy WhatsApp groups.) <br className="hidden md:block" />
+                Buy, sell, and trade UEC textbooks safely with your schoolmates on a dedicated platform.
+              </motion.p>
+
+              <motion.div variants={fadeInUp} className="flex flex-col sm:flex-row gap-4">
+                <a href="#browse">
+                  <Button size="lg" className="h-14 px-8 text-base shadow-md group" data-testid="btn-hero-primary">
+                    Browse Books 浏览课本
+                    <ArrowRight className="ml-2 group-hover:translate-x-1 transition-transform" size={18} />
+                  </Button>
+                </a>
+                <Button size="lg" variant="outline" className="h-14 px-8 text-base bg-white/50 backdrop-blur-sm" onClick={handleStartTrading} data-testid="btn-hero-secondary">
+                  List a Book 卖课本
+                </Button>
+              </motion.div>
+
+              <motion.div variants={fadeInUp} className="mt-10 flex items-center gap-4 text-sm text-muted-foreground">
+                <div className="flex -space-x-2">
+                  {["H", "S", "X", "C"].map((letter, i) => (
+                    <div key={i} className="w-8 h-8 rounded-full border-2 border-background bg-muted flex items-center justify-center text-xs font-bold text-foreground">
+                      {letter}
+                    </div>
+                  ))}
+                </div>
+                <p>Join <span className="font-bold text-foreground">850+</span> students already trading</p>
+              </motion.div>
+            </motion.div>
+
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.8, delay: 0.2 }}
+              className="relative lg:h-[600px] flex items-center justify-center"
+            >
+              <div className="relative w-full aspect-square md:aspect-video lg:aspect-square max-w-md mx-auto">
+                <div className="absolute inset-0 bg-gradient-to-tr from-primary/20 to-secondary/20 rounded-[3rem] transform rotate-3"></div>
+                <div className="absolute inset-0 bg-white rounded-[3rem] shadow-xl overflow-hidden transform -rotate-3 transition-transform hover:rotate-0 duration-500">
+                  <img src={heroImg} alt="Students exchanging books" className="w-full h-full object-cover" />
+                </div>
+                <motion.div
+                  animate={{ y: [0, -10, 0] }}
+                  transition={{ repeat: Infinity, duration: 4, ease: "easeInOut" }}
+                  className="absolute -right-6 top-20 bg-white p-4 rounded-2xl shadow-lg border border-border/50 flex items-center gap-3"
+                >
+                  <div className="w-10 h-10 rounded-full bg-secondary/20 flex items-center justify-center text-secondary">
+                    <ShieldCheck size={20} />
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground font-medium">Verified Student</p>
+                    <p className="text-sm font-bold">Safe Trade</p>
+                  </div>
+                </motion.div>
+              </div>
+            </motion.div>
+          </div>
+        </div>
+      </section>
+
+      {/* Stats bar */}
+      <div className="bg-primary text-primary-foreground py-5">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
+            {[
+              { value: "12", label: "Books Available 现有课本" },
+              { value: "4", label: "Free Books 免费课本" },
+              { value: "850+", label: "Students 学生" },
+              { value: "RM 3–12", label: "Price Range 价格范围" },
+            ].map((stat, i) => (
+              <div key={i}>
+                <div className="text-2xl font-extrabold">{stat.value}</div>
+                <div className="text-sm text-primary-foreground/75 mt-0.5">{stat.label}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Browse Books Section */}
+      <section id="browse" className="py-20 bg-muted/30">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="mb-10">
+            <h2 className="text-3xl md:text-4xl font-bold mb-2">Browse Books 浏览课本</h2>
+            <p className="text-muted-foreground text-lg">
+              {filtered.length} book{filtered.length !== 1 ? "s" : ""} available — including{" "}
+              <span className="font-semibold text-primary">{allBooks.filter((b) => b.isFree).length} free</span>
+            </p>
+          </div>
+
+          {/* Search + Filter bar */}
+          <div className="bg-white rounded-2xl border border-border shadow-sm p-4 mb-6">
+            <div className="flex flex-col md:flex-row gap-3">
+              <div className="relative flex-1">
+                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search by title, subject or seller name..."
+                  className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-border bg-muted/40 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition"
+                  data-testid="input-search"
+                />
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  variant={showFreeOnly ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => setShowFreeOnly((v) => !v)}
+                  className="h-10 px-4 gap-1.5"
+                  data-testid="btn-filter-free"
+                >
+                  <Tag size={14} />
+                  Free Only
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowFilters((v) => !v)}
+                  className="h-10 px-4 gap-1.5"
+                  data-testid="btn-toggle-filters"
+                >
+                  <Filter size={14} />
+                  Filters
+                  <ChevronDown size={14} className={`transition-transform ${showFilters ? "rotate-180" : ""}`} />
+                </Button>
+                {activeFilters.length > 0 && (
+                  <Button variant="ghost" size="sm" onClick={clearFilters} className="h-10 px-3 text-muted-foreground gap-1" data-testid="btn-clear-filters">
+                    <X size={13} /> Clear
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <AnimatePresence>
+              {showFilters && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: "auto", opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.25 }}
+                  className="overflow-hidden"
+                >
+                  <div className="pt-4 mt-4 border-t border-border grid sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5 block">Subject 科目</label>
+                      <select
+                        value={subject}
+                        onChange={(e) => setSubject(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-border bg-muted/40 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                        data-testid="select-subject"
+                      >
+                        {SUBJECTS.map((s) => <option key={s}>{s}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5 block">Grade 年级</label>
+                      <select
+                        value={grade}
+                        onChange={(e) => setGrade(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-border bg-muted/40 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                        data-testid="select-grade"
+                      >
+                        {GRADES.map((g) => <option key={g}>{g}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1.5 block">Condition 状况</label>
+                      <select
+                        value={condition}
+                        onChange={(e) => setCondition(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-border bg-muted/40 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+                        data-testid="select-condition"
+                      >
+                        {CONDITIONS.map((c) => <option key={c}>{c}</option>)}
+                      </select>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {activeFilters.length > 0 && (
+              <div className="flex flex-wrap gap-2 mt-3">
+                {activeFilters.map((f) => (
+                  <Badge key={f} variant="secondary" className="text-xs px-2 py-0.5">
+                    {f}
+                  </Badge>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Book grid */}
+          {filtered.length === 0 ? (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              className="text-center py-24 text-muted-foreground"
+            >
+              <BookOpen size={48} className="mx-auto mb-4 opacity-30" />
+              <p className="text-lg font-medium">No books found. Try adjusting your filters.</p>
+            </motion.div>
+          ) : (
+            <motion.div
+              variants={staggerContainer}
+              initial="hidden"
+              whileInView="visible"
+              viewport={{ once: true }}
+              className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5"
+            >
+              {filtered.map((book, idx) => (
+                <BookCard key={book.id} book={book} index={idx} />
+              ))}
+            </motion.div>
+          )}
+        </div>
+      </section>
+
+      {/* Free Library Section */}
+      <FreeLibrary />
+
+      {/* Problem / Solution Section */}
+      <section id="how-it-works" className="py-24 bg-white relative">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-3xl mx-auto mb-16">
+            <h2 className="text-3xl md:text-4xl font-bold mb-4">Why Smart Swap? 为什么需要我们？</h2>
+            <p className="text-lg text-muted-foreground">
+              Finding affordable UEC textbooks shouldn't be a headache.
+            </p>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-12 items-stretch">
+            <motion.div
+              whileInView={{ opacity: 1, x: 0 }}
+              initial={{ opacity: 0, x: -50 }}
+              viewport={{ once: true }}
+              className="bg-destructive/5 border border-destructive/10 rounded-3xl p-8 relative overflow-hidden"
+            >
+              <div className="absolute top-0 right-0 w-32 h-32 bg-destructive/10 rounded-full blur-2xl -translate-y-1/2 translate-x-1/2"></div>
+              <h3 className="text-2xl font-bold mb-6 text-destructive flex items-center gap-2">
+                <span className="w-8 h-8 rounded-full bg-destructive/20 flex items-center justify-center text-sm">✕</span>
+                The Old Way
+              </h3>
+              <ul className="space-y-4">
+                {[
+                  "Endless scrolling through chaotic WhatsApp/FB groups.",
+                  "Info gets buried instantly. No categories or filters.",
+                  "Unknown sellers. Lack of trust and accountability.",
+                  "UEC textbooks are expensive brand new."
+                ].map((text, i) => (
+                  <li key={i} className="flex items-start gap-3 text-muted-foreground">
+                    <div className="mt-1 w-1.5 h-1.5 rounded-full bg-destructive flex-shrink-0" />
+                    <p>{text}</p>
+                  </li>
+                ))}
+              </ul>
+            </motion.div>
+
+            <motion.div
+              whileInView={{ opacity: 1, x: 0 }}
+              initial={{ opacity: 0, x: 50 }}
+              viewport={{ once: true }}
+              className="bg-primary/5 border border-primary/20 rounded-3xl p-8 relative overflow-hidden shadow-sm"
+            >
+              <div className="absolute top-0 right-0 w-32 h-32 bg-primary/10 rounded-full blur-2xl -translate-y-1/2 translate-x-1/2"></div>
+              <h3 className="text-2xl font-bold mb-6 text-primary flex items-center gap-2">
+                <span className="w-8 h-8 rounded-full bg-primary/20 flex items-center justify-center text-sm">✓</span>
+                Smart Swap
+              </h3>
+              <ul className="space-y-4">
+                {[
+                  "Clean, organized platform built specifically for Sanmin students.",
+                  "Search & filter by subject, grade (Junior/Senior), and condition.",
+                  "Real-name verified accounts. Trust built-in.",
+                  "Affordable options for everyone. Safe campus meetups."
+                ].map((text, i) => (
+                  <li key={i} className="flex items-start gap-3 text-foreground font-medium">
+                    <div className="mt-1 w-1.5 h-1.5 rounded-full bg-primary flex-shrink-0" />
+                    <p>{text}</p>
+                  </li>
+                ))}
+              </ul>
+            </motion.div>
+          </div>
+        </div>
+      </section>
+
+      {/* Features Section */}
+      <section id="features" className="py-24 bg-muted/30">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center mb-16">
+            <h2 className="text-3xl md:text-4xl font-bold mb-4">Built for Students. 专为学生打造。</h2>
+            <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
+              Everything you need to buy and sell securely within our campus.
+            </p>
+          </div>
+
+          <div className="grid md:grid-cols-3 gap-8">
+            {[
+              { icon: <Search className="text-primary" size={28} />, title: "Categorized Search", desc: "Easily find textbooks by Junior/Senior levels, subjects (Math, Science, History), and language." },
+              { icon: <ShieldCheck className="text-secondary" size={28} />, title: "Verified Community", desc: "Only registered Sanmin students can trade. Real-name system ensures accountability." },
+              { icon: <MessageCircle className="text-primary" size={28} />, title: "Safe Messaging", desc: "Chat securely within the app to arrange meetups on campus (e.g., library or cafeteria)." },
+              { icon: <BookOpen className="text-secondary" size={28} />, title: "Book Condition Ratings", desc: "Clear guidelines on book conditions (Like New, Good, Fair) with photo evidence." },
+              { icon: <RefreshCcw className="text-primary" size={28} />, title: "Circular Economy", desc: "Reduce waste by passing your books to juniors. Earn some pocket money while helping others." },
+              { icon: <GraduationCap className="text-secondary" size={28} />, title: "UEC Focused", desc: "Tailored specifically for the Malaysian Independent Chinese School curriculum materials." }
+            ].map((feature, idx) => (
+              <motion.div
+                key={idx}
+                whileHover={{ y: -5 }}
+                initial={{ opacity: 0, y: 20 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ delay: idx * 0.1 }}
+                className="bg-white p-8 rounded-2xl border border-border shadow-sm hover:shadow-md transition-all duration-300"
+              >
+                <div className="w-14 h-14 rounded-xl bg-muted flex items-center justify-center mb-6">
+                  {feature.icon}
+                </div>
+                <h3 className="text-xl font-bold mb-3">{feature.title}</h3>
+                <p className="text-muted-foreground leading-relaxed">{feature.desc}</p>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Mission / Sustainability */}
+      <section id="mission" className="py-24 bg-primary text-primary-foreground overflow-hidden relative">
+        <div className="absolute top-0 right-0 w-full h-full opacity-10 pointer-events-none">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="w-full h-full">
+            <path d="M0,100 C20,80 40,100 60,60 C80,20 100,40 100,0 L100,100 Z" fill="currentColor" />
+          </svg>
+        </div>
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+          <div className="grid lg:grid-cols-2 gap-16 items-center">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9 }}
+              whileInView={{ opacity: 1, scale: 1 }}
+              viewport={{ once: true }}
+              className="rounded-3xl overflow-hidden shadow-2xl border-4 border-primary-foreground/20 aspect-4/3 bg-white"
+            >
+              <img src={booksImg} alt="Stack of textbooks" className="w-full h-full object-cover" />
+            </motion.div>
+
+            <div>
+              <h2 className="text-3xl md:text-5xl font-bold mb-6 tracking-tight">
+                More than just a marketplace. <br />
+                <span className="text-secondary">It's about community.</span>
+              </h2>
+              <div className="space-y-6 text-lg text-primary-foreground/90">
+                <p>
+                  Textbooks are expensive, and every year, perfectly good books sit gathering dust. At Sanmin, we believe in a smarter way.
+                </p>
+                <p>
+                  By joining Smart Swap, you're not just saving or making money. You're participating in a <strong>circular economy</strong> that reduces waste and helps your juniors succeed.
+                </p>
+                <div className="bg-primary-foreground/10 p-6 rounded-2xl border border-primary-foreground/20 backdrop-blur-sm mt-8">
+                  <h4 className="font-bold text-xl mb-2">Fair Platform Model</h4>
+                  <p className="text-base text-primary-foreground/80">
+                    Smart Swap is a student-run C2C platform. We charge a tiny service fee only on successful transactions to keep the servers running and the platform safe.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* CTA Section */}
+      <section className="py-32 bg-white relative text-center">
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+          >
+            <h2 className="text-4xl md:text-5xl font-extrabold mb-6">Ready to clear your shelf?</h2>
+            <p className="text-xl text-muted-foreground mb-10">
+              Join hundreds of Sanmin students. Sign up with your student ID today.
+            </p>
+            <div className="flex flex-col sm:flex-row justify-center gap-4">
+              {isLoggedIn ? (
+                <Button size="lg" className="h-14 px-10 text-lg bg-primary text-primary-foreground hover:bg-primary/90 shadow-lg" onClick={() => navigate("/list-book")} data-testid="btn-cta-list">
+                  List a Book Now 立即上架
+                </Button>
+              ) : (
+                <Button size="lg" className="h-14 px-10 text-lg bg-primary text-primary-foreground hover:bg-primary/90 shadow-lg" onClick={openSignup} data-testid="btn-cta-signup">
+                  Create Account 注册账号
+                </Button>
+              )}
+              <a href="#browse">
+                <Button size="lg" variant="outline" className="h-14 px-10 text-lg" data-testid="btn-cta-browse">
+                  Browse Books First
+                </Button>
+              </a>
+            </div>
+          </motion.div>
+        </div>
+      </section>
+
+      {/* Footer */}
+      <footer className="bg-muted py-12 border-t border-border">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col md:flex-row justify-between items-center gap-6">
+            <div className="flex items-center gap-2">
+              <div className="w-6 h-6 rounded-full bg-primary/20 flex items-center justify-center text-primary">
+                <RefreshCcw size={14} strokeWidth={3} />
+              </div>
+              <span className="font-bold text-lg">三民转转 Smart Swap</span>
+            </div>
+            <div className="text-sm text-muted-foreground">
+              © {new Date().getFullYear()} Smart Swap. Anshun Sanmin Independent High School.
+            </div>
+            <div className="flex gap-4 text-sm font-medium">
+              <a href="#" className="hover:text-primary transition-colors">Terms</a>
+              <a href="#" className="hover:text-primary transition-colors">Privacy</a>
+              <a href="#" className="hover:text-primary transition-colors">Help Center</a>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

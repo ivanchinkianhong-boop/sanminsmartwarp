@@ -1,0 +1,403 @@
+import { useState, useRef, useEffect, useCallback } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  Send, ArrowLeft, BookMarked, MapPin, CheckCheck, Check,
+  Search, ShieldCheck, Star,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Link } from "wouter";
+import { useAuth } from "@/lib/auth";
+import {
+  getConversations, saveConversations, getAutoReply,
+  getAvatar, type Conversation, type MessageRole, type Message,
+} from "@/lib/conversations";
+
+function StarRow({ n }: { n: number }) {
+  return (
+    <span className="flex items-center gap-0.5">
+      {[1, 2, 3, 4, 5].map((i) => (
+        <Star key={i} size={10} className={i <= n ? "fill-amber-400 text-amber-400" : "text-muted-foreground/30"} />
+      ))}
+    </span>
+  );
+}
+
+function Avatar({ name, email, size = "md" }: { name: string; email?: string; size?: "sm" | "md" | "lg" }) {
+  const photo = email ? getAvatar(email) : null;
+  const dim = size === "sm" ? "w-7 h-7 text-xs" : size === "lg" ? "w-10 h-10 text-base" : "w-9 h-9 text-sm";
+  if (photo) {
+    return <img src={photo} alt={name} className={`${dim} rounded-full object-cover flex-shrink-0`} />;
+  }
+  return (
+    <div className={`${dim} rounded-full bg-primary/20 flex items-center justify-center font-bold text-primary flex-shrink-0`}>
+      {name[0]?.toUpperCase()}
+    </div>
+  );
+}
+
+export default function Messages() {
+  const { user } = useAuth();
+  const [role, setRole] = useState<MessageRole>("buyer");
+  const [conversations, setConversations] = useState<Conversation[]>(() => getConversations());
+  const [selected, setSelected] = useState<number>(conversations[0]?.id ?? 1);
+  const [search, setSearch] = useState("");
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const [mobilePanel, setMobilePanel] = useState<"list" | "chat">("list");
+  const [replyPending, setReplyPending] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+
+  const activeConv = conversations.find((c) => c.id === selected) ?? conversations[0];
+
+  const myName = role === "buyer"
+    ? (user?.name ?? activeConv?.buyerName ?? "You")
+    : (user?.name ?? activeConv?.sellerName ?? "You");
+
+  const counterpart = activeConv
+    ? (role === "buyer" ? activeConv.sellerName : activeConv.buyerName)
+    : "";
+
+  const filtered = conversations.filter((c) =>
+    c.bookTitle.toLowerCase().includes(search.toLowerCase()) ||
+    c.sellerName.toLowerCase().includes(search.toLowerCase()) ||
+    c.buyerName.toLowerCase().includes(search.toLowerCase())
+  );
+
+  const draft = drafts[selected] ?? "";
+
+  function persist(updated: Conversation[]) {
+    setConversations(updated);
+    saveConversations(updated);
+  }
+
+  function unreadCount(conv: Conversation, myRole: MessageRole) {
+    return conv.messages.filter((m) => m.from !== myRole && !m.read).length;
+  }
+
+  function timeLabel(conv: Conversation) {
+    const last = conv.messages[conv.messages.length - 1];
+    if (!last) return "";
+    const parts = last.time.split(" ");
+    return parts[parts.length - 1];
+  }
+
+  function lastMsg(conv: Conversation): Message | null {
+    return conv.messages[conv.messages.length - 1] ?? null;
+  }
+
+  const markAsRead = useCallback((convId: number, viewerRole: MessageRole) => {
+    setConversations((prev) => {
+      const updated = prev.map((c) => {
+        if (c.id !== convId) return c;
+        const changed = c.messages.some((m) => m.from !== viewerRole && !m.read);
+        if (!changed) return c;
+        return {
+          ...c,
+          messages: c.messages.map((m) =>
+            m.from !== viewerRole ? { ...m, read: true } : m
+          ),
+        };
+      });
+      saveConversations(updated);
+      return updated;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (activeConv) markAsRead(activeConv.id, role);
+    setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 80);
+  }, [selected, role]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [conversations]);
+
+  function sendMessage() {
+    if (!draft.trim() || !activeConv) return;
+    const now = new Date();
+    const time = now.toLocaleTimeString("en-MY", { hour: "2-digit", minute: "2-digit", hour12: true });
+    const newMsg: Message = {
+      id: Date.now(),
+      from: role,
+      text: draft.trim(),
+      time: `Today ${time}`,
+      read: false,
+    };
+
+    const updated = conversations.map((c) =>
+      c.id === selected ? { ...c, messages: [...c.messages, newMsg] } : c
+    );
+    persist(updated);
+    setDrafts((d) => ({ ...d, [selected]: "" }));
+
+    const otherRole: MessageRole = role === "buyer" ? "seller" : "buyer";
+    setReplyPending(true);
+
+    setTimeout(() => {
+      const timeNow = new Date().toLocaleTimeString("en-MY", { hour: "2-digit", minute: "2-digit", hour12: true });
+      const autoReply: Message = {
+        id: Date.now() + 1,
+        from: otherRole,
+        text: getAutoReply(otherRole),
+        time: `Today ${timeNow}`,
+        read: false,
+      };
+      setConversations((prev) => {
+        const withReply = prev.map((c) => {
+          if (c.id !== selected) return c;
+          const withRead = c.messages.map((m) => m.from === role ? { ...m, read: true } : m);
+          return { ...c, messages: [...withRead, autoReply] };
+        });
+        saveConversations(withReply);
+        return withReply;
+      });
+      setReplyPending(false);
+    }, 1400 + Math.random() * 800);
+  }
+
+  function handleKey(e: React.KeyboardEvent) {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+  }
+
+  if (!activeConv) {
+    return (
+      <div className="min-h-screen bg-[#f6f7f2] flex items-center justify-center">
+        <div className="text-center">
+          <BookMarked size={40} className="text-muted-foreground/30 mx-auto mb-3" />
+          <p className="text-muted-foreground">No conversations yet.</p>
+          <Link href="/"><Button className="mt-4">Browse Books</Button></Link>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#f6f7f2] flex flex-col">
+      <header className="sticky top-0 z-30 bg-white border-b border-border flex items-center gap-4 px-4 md:px-8 h-14 shadow-sm">
+        <Link href="/" className="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors">
+          <ArrowLeft size={16} />
+          <span className="hidden sm:inline">Back to Marketplace</span>
+        </Link>
+        <div className="flex items-center gap-2 mx-auto">
+          <div className="w-6 h-6 rounded-full bg-primary flex items-center justify-center">
+            <BookMarked size={13} className="text-white" />
+          </div>
+          <span className="font-bold text-base">Messages 消息</span>
+        </div>
+        <div className="flex items-center gap-1 bg-muted rounded-full p-1 text-xs font-semibold">
+          <button
+            onClick={() => setRole("buyer")}
+            className={`px-3 py-1 rounded-full transition-all ${role === "buyer" ? "bg-white shadow text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+          >Buyer 买家</button>
+          <button
+            onClick={() => setRole("seller")}
+            className={`px-3 py-1 rounded-full transition-all ${role === "seller" ? "bg-white shadow text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+          >Seller 卖家</button>
+        </div>
+      </header>
+
+      <div className="flex flex-1 overflow-hidden max-w-6xl mx-auto w-full">
+        {/* Sidebar */}
+        <aside className={`${mobilePanel === "list" ? "flex" : "hidden"} md:flex flex-col w-full md:w-80 lg:w-96 border-r border-border bg-white`}>
+          <div className="p-3 border-b border-border">
+            <div className="relative">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <input value={search} onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search conversations…"
+                className="w-full pl-8 pr-3 py-2 text-sm rounded-xl border border-border bg-muted/40 focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition" />
+            </div>
+          </div>
+          <div className={`px-4 py-2 text-xs font-semibold border-b border-border ${role === "buyer" ? "text-blue-600 bg-blue-50" : "text-amber-700 bg-amber-50"}`}>
+            {role === "buyer" ? `Viewing as Buyer 买家 · ${myName}` : `Viewing as Seller 卖家 · ${myName}`}
+          </div>
+          <div className="flex-1 overflow-y-auto">
+            {filtered.length === 0 && (
+              <div className="flex flex-col items-center justify-center h-40 text-sm text-muted-foreground gap-2">
+                <Search size={24} className="opacity-30" />
+                <span>No conversations found</span>
+              </div>
+            )}
+            {filtered.map((conv) => {
+              const last = lastMsg(conv);
+              const isActive = conv.id === selected;
+              const cnt = unreadCount(conv, role);
+              const other = role === "buyer" ? conv.sellerName : conv.buyerName;
+              return (
+                <button key={conv.id}
+                  onClick={() => { setSelected(conv.id); setMobilePanel("chat"); markAsRead(conv.id, role); }}
+                  className={`w-full text-left flex items-start gap-3 px-4 py-3.5 border-b border-border/60 transition-colors ${isActive ? "bg-primary/5 border-l-[3px] border-l-primary" : "hover:bg-muted/50"}`}
+                >
+                  <div className={`w-10 h-10 rounded-xl ${conv.coverBg} flex items-center justify-center flex-shrink-0 mt-0.5 relative`}>
+                    <BookMarked size={18} className="text-foreground/30" />
+                    {cnt > 0 && !isActive && (
+                      <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-primary text-primary-foreground text-[9px] font-bold flex items-center justify-center shadow">
+                        {cnt}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between mb-0.5">
+                      <span className={`font-semibold text-sm truncate ${cnt > 0 && !isActive ? "text-foreground" : ""}`}>{other}</span>
+                      <span className="text-[10px] text-muted-foreground flex-shrink-0 ml-2">{timeLabel(conv)}</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground truncate mb-0.5">{conv.bookTitle}</p>
+                    {last && (
+                      <div className="flex items-center gap-1">
+                        {last.from === role && (
+                          last.read
+                            ? <CheckCheck size={11} className="text-primary flex-shrink-0" />
+                            : <Check size={11} className="text-muted-foreground flex-shrink-0" />
+                        )}
+                        <p className={`text-xs truncate ${cnt > 0 && !isActive ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
+                          {last.from === role ? "You: " : ""}{last.text}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* Chat panel */}
+        <main className={`${mobilePanel === "chat" ? "flex" : "hidden"} md:flex flex-col flex-1 min-w-0`}>
+          {/* Chat header */}
+          <div className="bg-white border-b border-border px-4 py-3 flex items-center gap-3">
+            <button className="md:hidden p-1 rounded-lg hover:bg-muted transition-colors" onClick={() => setMobilePanel("list")}>
+              <ArrowLeft size={18} />
+            </button>
+            <div className="w-9 h-9 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-sm flex-shrink-0">
+              {counterpart[0]}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-sm">{counterpart}</span>
+                <span className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-green-100 text-green-700 font-semibold">
+                  <ShieldCheck size={9} /> Verified
+                </span>
+              </div>
+              <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                <MapPin size={10} />
+                <span>{activeConv.location}</span>
+                <span className="mx-1">·</span>
+                <StarRow n={activeConv.rating} />
+              </div>
+            </div>
+            <div className={`hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl ${activeConv.coverBg} border border-border/30`}>
+              <BookMarked size={14} className="text-foreground/40 flex-shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold leading-none truncate max-w-[140px]">{activeConv.bookTitle}</p>
+                <p className="text-[10px] text-muted-foreground mt-0.5">
+                  {activeConv.bookCondition} · <span className="font-bold text-foreground">
+                    {activeConv.price === "FREE" ? "FREE" : `RM ${activeConv.price}`}
+                  </span>
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Messages */}
+          <div className="flex-1 overflow-y-auto px-4 py-5 space-y-3">
+            <div className="flex justify-center">
+              <span className="text-[10px] text-muted-foreground bg-white border border-border px-3 py-1 rounded-full">
+                This week · Sanmin Smart Swap
+              </span>
+            </div>
+            <AnimatePresence initial={false}>
+              {activeConv.messages.map((msg) => {
+                const isMine = msg.from === role;
+                return (
+                  <motion.div key={msg.id}
+                    initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }} transition={{ duration: 0.18 }}
+                    className={`flex items-end gap-2 ${isMine ? "justify-end" : "justify-start"}`}
+                  >
+                    {!isMine && (
+                      <div className="w-7 h-7 rounded-full bg-muted flex items-center justify-center text-xs font-bold text-muted-foreground flex-shrink-0 mb-1">
+                        {counterpart[0]}
+                      </div>
+                    )}
+                    <div className={`max-w-[72%] ${isMine ? "items-end" : "items-start"} flex flex-col gap-0.5`}>
+                      {!isMine && (
+                        <span className="text-[10px] text-muted-foreground px-1">{counterpart}</span>
+                      )}
+                      <div className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${
+                        isMine
+                          ? "bg-primary text-primary-foreground rounded-br-sm"
+                          : "bg-white border border-border text-foreground rounded-bl-sm shadow-sm"
+                      }`}>
+                        {msg.text}
+                      </div>
+                      <div className={`flex items-center gap-1 px-1 ${isMine ? "justify-end" : "justify-start"}`}>
+                        <span className="text-[10px] text-muted-foreground">{msg.time}</span>
+                        {isMine && (
+                          msg.read
+                            ? <CheckCheck size={11} className="text-primary" />
+                            : <Check size={11} className="text-muted-foreground" />
+                        )}
+                      </div>
+                    </div>
+                    {isMine && (
+                      <div className="w-7 h-7 rounded-full overflow-hidden flex-shrink-0 mb-1">
+                        {user?.avatar
+                          ? <img src={user.avatar} className="w-full h-full object-cover" />
+                          : <div className="w-full h-full bg-primary/20 flex items-center justify-center text-xs font-bold text-primary">{myName[0]}</div>
+                        }
+                      </div>
+                    )}
+                  </motion.div>
+                );
+              })}
+            </AnimatePresence>
+
+            {replyPending && (
+              <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+                className="flex items-end gap-2 justify-start">
+                <div className="w-7 h-7 rounded-full bg-muted flex items-center justify-center text-xs font-bold text-muted-foreground flex-shrink-0 mb-1">
+                  {counterpart[0]}
+                </div>
+                <div className="bg-white border border-border rounded-2xl rounded-bl-sm shadow-sm px-4 py-2.5">
+                  <div className="flex items-center gap-1">
+                    {[0, 0.2, 0.4].map((delay, i) => (
+                      <motion.span key={i} className="w-1.5 h-1.5 rounded-full bg-muted-foreground/40"
+                        animate={{ opacity: [0.3, 1, 0.3], y: [0, -3, 0] }}
+                        transition={{ duration: 0.9, repeat: Infinity, delay }} />
+                    ))}
+                  </div>
+                </div>
+              </motion.div>
+            )}
+            <div ref={bottomRef} />
+          </div>
+
+          {/* Input */}
+          <div className="bg-white border-t border-border px-4 py-3">
+            <div className={`mb-2.5 flex items-center gap-2 text-xs text-muted-foreground px-2 py-1.5 rounded-lg ${activeConv.coverBg}/50`}>
+              <BookMarked size={12} className="text-foreground/30" />
+              <span className="truncate">{activeConv.bookTitle}</span>
+              <span className="ml-auto font-bold text-foreground flex-shrink-0">
+                {activeConv.price === "FREE" ? "FREE" : `RM ${activeConv.price}`}
+              </span>
+            </div>
+            <div className="flex items-end gap-2">
+              <textarea value={draft}
+                onChange={(e) => setDrafts((d) => ({ ...d, [selected]: e.target.value }))}
+                onKeyDown={handleKey}
+                placeholder={role === "buyer" ? `Message ${counterpart}…` : `Reply to ${counterpart}…`}
+                rows={1}
+                className="flex-1 px-4 py-2.5 rounded-2xl border border-border bg-muted/40 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition max-h-28 overflow-y-auto"
+                style={{ lineHeight: "1.5" }} />
+              <Button size="icon" className="rounded-full w-10 h-10 flex-shrink-0"
+                onClick={sendMessage} disabled={!draft.trim() || replyPending}>
+                <Send size={16} />
+              </Button>
+            </div>
+            <p className="text-center text-[10px] text-muted-foreground mt-2">
+              Press Enter to send · Meet on campus · Stay safe 🏫
+            </p>
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+}

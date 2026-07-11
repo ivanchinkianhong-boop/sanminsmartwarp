@@ -1,0 +1,432 @@
+import { useState, useRef } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Link, useLocation } from "wouter";
+import {
+  ArrowLeft,
+  BookMarked,
+  CheckCircle2,
+  AlertCircle,
+  RefreshCcw,
+  Camera,
+  X,
+  ImagePlus,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/lib/auth";
+import { AuthModal } from "@/components/AuthModal";
+import { getStoredListings } from "@/lib/books";
+
+const SUBJECTS = ["Mathematics", "Physics", "Chemistry", "Biology", "History", "Geography", "Chinese", "English", "Economics", "Moral Studies", "Art", "Other"];
+const GRADES = ["Junior 1", "Junior 2", "Junior 3", "Senior 1", "Senior 2", "Senior 3"];
+const CONDITIONS = ["Like New", "Good", "Fair"];
+const LOCATIONS = ["Library Block", "Science Block", "Dorm Block A", "Dorm Block B", "Cafeteria", "Admin Block", "Sports Hall", "Main Gate", "Other"];
+
+const MAX_PHOTOS = 5;
+const MAX_SIZE_MB = 5;
+
+type FormData = {
+  titleEN: string;
+  titleCN: string;
+  subject: string;
+  grade: string;
+  condition: string;
+  isFree: boolean;
+  price: string;
+  description: string;
+  location: string;
+  contact: string;
+};
+
+const EMPTY: FormData = {
+  titleEN: "", titleCN: "", subject: "", grade: "", condition: "",
+  isFree: false, price: "", description: "", location: "", contact: "",
+};
+
+export default function ListBook() {
+  const { user, isLoggedIn } = useAuth();
+  const [, navigate] = useLocation();
+  const [showAuth, setShowAuth] = useState(!isLoggedIn);
+  const [form, setForm] = useState<FormData>(EMPTY);
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [photoError, setPhotoError] = useState("");
+  const [errors, setErrors] = useState<Partial<FormData>>({});
+  const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  function set<K extends keyof FormData>(key: K, value: FormData[K]) {
+    setForm((f) => ({ ...f, [key]: value }));
+    setErrors((e) => ({ ...e, [key]: undefined }));
+  }
+
+  function readFileAsBase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function addPhotos(files: FileList | null) {
+    if (!files) return;
+    setPhotoError("");
+    const remaining = MAX_PHOTOS - photos.length;
+    if (remaining <= 0) { setPhotoError(`Maximum ${MAX_PHOTOS} photos allowed.`); return; }
+    const toProcess = Array.from(files).slice(0, remaining);
+    const newBase64: string[] = [];
+    for (const file of toProcess) {
+      if (!file.type.startsWith("image/")) { setPhotoError("Only image files are allowed."); continue; }
+      if (file.size > MAX_SIZE_MB * 1024 * 1024) { setPhotoError(`Each photo must be under ${MAX_SIZE_MB}MB.`); continue; }
+      const b64 = await readFileAsBase64(file);
+      newBase64.push(b64);
+    }
+    setPhotos((prev) => [...prev, ...newBase64]);
+    if (files.length > remaining) setPhotoError(`Only ${remaining} more photo(s) can be added.`);
+  }
+
+  function removePhoto(idx: number) {
+    setPhotos((prev) => prev.filter((_, i) => i !== idx));
+  }
+
+  function validate(): boolean {
+    const e: Partial<FormData> = {};
+    if (!form.titleEN.trim()) e.titleEN = "Required";
+    if (!form.subject) e.subject = "Required";
+    if (!form.grade) e.grade = "Required";
+    if (!form.condition) e.condition = "Required";
+    if (!form.isFree && (!form.price || isNaN(Number(form.price)) || Number(form.price) <= 0))
+      e.price = "Enter a valid price";
+    if (!form.description.trim() || form.description.length < 20) e.description = "At least 20 characters";
+    if (!form.location) e.location = "Required";
+    if (!form.contact.trim()) e.contact = "Required";
+    setErrors(e);
+    return Object.keys(e).length === 0;
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!validate()) return;
+    setSubmitting(true);
+    await new Promise((r) => setTimeout(r, 600));
+    const listings = getStoredListings();
+    const newListing = {
+      ...form,
+      id: Date.now(),
+      photos,
+      seller: user!.name,
+      sellerGrade: user!.classGrade,
+      postedAt: new Date().toISOString(),
+    };
+    localStorage.setItem("smart_swap_listings", JSON.stringify([newListing, ...listings]));
+    setSubmitting(false);
+    setSubmitted(true);
+  }
+
+  if (!isLoggedIn) {
+    return (
+      <div className="min-h-screen bg-[#f6f7f2] flex flex-col items-center justify-center px-4">
+        <AuthModal open={showAuth} defaultTab="signup"
+          onClose={() => { setShowAuth(false); navigate("/"); }}
+          onSuccess={() => setShowAuth(false)} />
+        {!showAuth && (
+          <div className="text-center">
+            <p className="text-muted-foreground mb-4">You need to be logged in to list a book.</p>
+            <Button onClick={() => setShowAuth(true)}>Log In / Sign Up</Button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (submitted) {
+    return (
+      <div className="min-h-screen bg-[#f6f7f2] flex flex-col items-center justify-center px-4">
+        <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
+          className="bg-white rounded-3xl shadow-lg p-10 max-w-md w-full text-center">
+          <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-5">
+            <CheckCircle2 size={32} className="text-primary" />
+          </div>
+          <h2 className="text-2xl font-extrabold mb-2">Book Listed! 上架成功</h2>
+          <p className="text-muted-foreground mb-2 text-sm">
+            <span className="font-semibold text-foreground">{form.titleEN}</span> is now live on the marketplace.
+          </p>
+          {photos.length > 0 && (
+            <div className="flex gap-2 justify-center mb-4">
+              {photos.slice(0, 3).map((p, i) => (
+                <img key={i} src={p} alt="" className="w-14 h-14 rounded-xl object-cover border border-border" />
+              ))}
+            </div>
+          )}
+          <p className="text-xs text-muted-foreground mb-8">Buyers can now contact you directly. Meet on campus and stay safe!</p>
+          <div className="flex flex-col gap-3">
+            <Button className="w-full" onClick={() => { setForm(EMPTY); setPhotos([]); setSubmitted(false); }}>
+              List Another Book 再卖一本
+            </Button>
+            <Link href="/"><Button variant="outline" className="w-full">Back to Marketplace</Button></Link>
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#f6f7f2] flex flex-col">
+      {/* Header */}
+      <header className="sticky top-0 z-30 bg-white border-b border-border px-4 md:px-8 h-14 flex items-center gap-4 shadow-sm">
+        <Link href="/" className="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors">
+          <ArrowLeft size={16} />
+          <span className="hidden sm:inline">Back to Marketplace</span>
+        </Link>
+        <div className="flex items-center gap-2 mx-auto">
+          <div className="w-6 h-6 rounded-full bg-primary flex items-center justify-center">
+            <BookMarked size={13} className="text-white" />
+          </div>
+          <span className="font-bold text-base">List a Book 卖课本</span>
+        </div>
+        <div className="w-24 hidden sm:flex justify-end">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <div className="w-6 h-6 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-[11px]">
+              {user?.name[0]}
+            </div>
+            <span className="font-medium text-foreground truncate max-w-[70px]">{user?.name}</span>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-2xl w-full mx-auto px-4 py-8">
+        <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
+          className="bg-white rounded-2xl shadow-sm border border-border overflow-hidden">
+          <div className="bg-primary/5 border-b border-border px-6 py-5">
+            <h1 className="font-extrabold text-xl mb-1">Publish Your Book 发布课本</h1>
+            <p className="text-sm text-muted-foreground">Fill in the details below. Buyers on campus will contact you directly.</p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="px-6 py-6 space-y-6">
+            {/* Book Details */}
+            <div className="space-y-4">
+              <h2 className="font-semibold text-sm text-muted-foreground uppercase tracking-wider">Book Details 书本信息</h2>
+              <div>
+                <label className="block text-sm font-semibold mb-1.5">Book Title (English) <span className="text-red-500">*</span></label>
+                <input value={form.titleEN} onChange={(e) => set("titleEN", e.target.value)}
+                  placeholder="e.g. Mathematics Form 4 — UEC Textbook"
+                  className={`w-full px-3 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition ${errors.titleEN ? "border-red-400 bg-red-50" : "border-border bg-muted/30 focus:border-primary"}`} />
+                {errors.titleEN && <p className="text-xs text-red-600 mt-1 flex items-center gap-1"><AlertCircle size={11} />{errors.titleEN}</p>}
+              </div>
+              <div>
+                <label className="block text-sm font-semibold mb-1.5">Book Title (Chinese) 书名（中文）</label>
+                <input value={form.titleCN} onChange={(e) => set("titleCN", e.target.value)}
+                  placeholder="e.g. 数学 高一（可选）"
+                  className="w-full px-3 py-2.5 rounded-xl border border-border bg-muted/30 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition" />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-semibold mb-1.5">Subject 科目 <span className="text-red-500">*</span></label>
+                  <select value={form.subject} onChange={(e) => set("subject", e.target.value)}
+                    className={`w-full px-3 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition ${errors.subject ? "border-red-400 bg-red-50" : "border-border bg-muted/30 focus:border-primary"}`}>
+                    <option value="">Select…</option>
+                    {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                  {errors.subject && <p className="text-xs text-red-600 mt-1 flex items-center gap-1"><AlertCircle size={11} />{errors.subject}</p>}
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold mb-1.5">Grade 年级 <span className="text-red-500">*</span></label>
+                  <select value={form.grade} onChange={(e) => set("grade", e.target.value)}
+                    className={`w-full px-3 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition ${errors.grade ? "border-red-400 bg-red-50" : "border-border bg-muted/30 focus:border-primary"}`}>
+                    <option value="">Select…</option>
+                    {GRADES.map((g) => <option key={g} value={g}>{g}</option>)}
+                  </select>
+                  {errors.grade && <p className="text-xs text-red-600 mt-1 flex items-center gap-1"><AlertCircle size={11} />{errors.grade}</p>}
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-semibold mb-1.5">Condition 书本状态 <span className="text-red-500">*</span></label>
+                <div className="flex gap-3">
+                  {CONDITIONS.map((c) => (
+                    <button key={c} type="button" onClick={() => set("condition", c)}
+                      className={`flex-1 py-2 rounded-xl border text-sm font-semibold transition-all ${form.condition === c ? "bg-primary text-white border-primary shadow-sm" : "border-border text-muted-foreground hover:border-primary/50 hover:text-foreground"}`}>
+                      {c}
+                    </button>
+                  ))}
+                </div>
+                {errors.condition && <p className="text-xs text-red-600 mt-1 flex items-center gap-1"><AlertCircle size={11} />{errors.condition}</p>}
+              </div>
+            </div>
+
+            <hr className="border-border" />
+
+            {/* Photo Upload */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold text-sm text-muted-foreground uppercase tracking-wider">Photos 照片</h2>
+                <span className="text-xs text-muted-foreground">{photos.length}/{MAX_PHOTOS} photos</span>
+              </div>
+              <p className="text-xs text-muted-foreground">Upload up to {MAX_PHOTOS} photos of your book. Clear photos get more buyers!</p>
+
+              {/* Drop zone */}
+              <div
+                onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => { e.preventDefault(); setDragOver(false); addPhotos(e.dataTransfer.files); }}
+                onClick={() => photos.length < MAX_PHOTOS && fileInputRef.current?.click()}
+                className={`relative border-2 border-dashed rounded-xl p-6 text-center transition-all cursor-pointer ${photos.length >= MAX_PHOTOS ? "opacity-50 cursor-not-allowed" : dragOver ? "border-primary bg-primary/5" : "border-border hover:border-primary/50 hover:bg-muted/20"}`}
+              >
+                <input ref={fileInputRef} type="file" accept="image/*" multiple className="hidden"
+                  onChange={(e) => addPhotos(e.target.files)} />
+                <div className="flex flex-col items-center gap-2">
+                  <div className={`w-10 h-10 rounded-full flex items-center justify-center ${dragOver ? "bg-primary/20" : "bg-muted"}`}>
+                    <ImagePlus size={20} className={dragOver ? "text-primary" : "text-muted-foreground"} />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold">{dragOver ? "Drop to upload" : "Click or drag photos here"}</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">JPG, PNG, WebP · Max {MAX_SIZE_MB}MB each</p>
+                  </div>
+                  {photos.length < MAX_PHOTOS && (
+                    <Button type="button" size="sm" variant="outline" className="gap-1.5 mt-1">
+                      <Camera size={13} /> Choose Photos
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {photoError && (
+                <p className="text-xs text-red-600 flex items-center gap-1"><AlertCircle size={11} />{photoError}</p>
+              )}
+
+              {/* Thumbnails */}
+              <AnimatePresence>
+                {photos.length > 0 && (
+                  <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }}
+                    exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+                    <div className="flex gap-3 flex-wrap pt-1">
+                      {photos.map((p, i) => (
+                        <motion.div key={i} initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }}
+                          exit={{ opacity: 0, scale: 0.8 }}
+                          className="relative w-20 h-20 rounded-xl overflow-hidden border border-border group">
+                          <img src={p} alt={`Photo ${i + 1}`} className="w-full h-full object-cover" />
+                          <button type="button" onClick={() => removePhoto(i)}
+                            className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                            <X size={11} />
+                          </button>
+                          {i === 0 && (
+                            <div className="absolute bottom-0 left-0 right-0 bg-black/50 text-white text-[9px] font-bold text-center py-0.5">
+                              COVER
+                            </div>
+                          )}
+                        </motion.div>
+                      ))}
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-2">First photo is used as the cover image. Drag to reorder.</p>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            <hr className="border-border" />
+
+            {/* Pricing */}
+            <div className="space-y-4">
+              <h2 className="font-semibold text-sm text-muted-foreground uppercase tracking-wider">Pricing 定价</h2>
+              <div className="flex items-center gap-3 p-3 rounded-xl bg-primary/5 border border-primary/20">
+                <button type="button" onClick={() => set("isFree", !form.isFree)}
+                  className={`relative w-10 h-6 rounded-full transition-all ${form.isFree ? "bg-primary" : "bg-muted-foreground/30"}`}>
+                  <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${form.isFree ? "left-4" : "left-0.5"}`} />
+                </button>
+                <div>
+                  <p className="text-sm font-semibold">Give away for FREE 免费送出</p>
+                  <p className="text-xs text-muted-foreground">Toggle on to list this book at no cost</p>
+                </div>
+              </div>
+              {!form.isFree && (
+                <div>
+                  <label className="block text-sm font-semibold mb-1.5">Price (RM) 价格 <span className="text-red-500">*</span></label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-muted-foreground">RM</span>
+                    <input type="number" min="1" step="0.5" value={form.price} onChange={(e) => set("price", e.target.value)}
+                      placeholder="e.g. 8"
+                      className={`w-full pl-10 pr-3 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition ${errors.price ? "border-red-400 bg-red-50" : "border-border bg-muted/30 focus:border-primary"}`} />
+                  </div>
+                  {errors.price && <p className="text-xs text-red-600 mt-1 flex items-center gap-1"><AlertCircle size={11} />{errors.price}</p>}
+                </div>
+              )}
+            </div>
+
+            <hr className="border-border" />
+
+            {/* Description & Meetup */}
+            <div className="space-y-4">
+              <h2 className="font-semibold text-sm text-muted-foreground uppercase tracking-wider">Listing Details 详情</h2>
+              <div>
+                <label className="block text-sm font-semibold mb-1.5">Description 书本描述 <span className="text-red-500">*</span></label>
+                <textarea value={form.description} onChange={(e) => set("description", e.target.value)} rows={4}
+                  placeholder="Describe the book's condition in detail. Any highlights, missing pages, pencil marks? The more detail, the more trust you build with buyers."
+                  className={`w-full px-3 py-2.5 rounded-xl border text-sm resize-none focus:outline-none focus:ring-2 focus:ring-primary/30 transition ${errors.description ? "border-red-400 bg-red-50" : "border-border bg-muted/30 focus:border-primary"}`} />
+                <div className="flex justify-between mt-1">
+                  {errors.description ? <p className="text-xs text-red-600 flex items-center gap-1"><AlertCircle size={11} />{errors.description}</p> : <span />}
+                  <span className={`text-xs ${form.description.length < 20 ? "text-muted-foreground" : "text-primary"}`}>{form.description.length} chars</span>
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-semibold mb-1.5">Meetup Location 交接地点 <span className="text-red-500">*</span></label>
+                <select value={form.location} onChange={(e) => set("location", e.target.value)}
+                  className={`w-full px-3 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition ${errors.location ? "border-red-400 bg-red-50" : "border-border bg-muted/30 focus:border-primary"}`}>
+                  <option value="">Select campus location…</option>
+                  {LOCATIONS.map((l) => <option key={l} value={l}>{l}</option>)}
+                </select>
+                {errors.location && <p className="text-xs text-red-600 mt-1 flex items-center gap-1"><AlertCircle size={11} />{errors.location}</p>}
+              </div>
+              <div>
+                <label className="block text-sm font-semibold mb-1.5">Contact / WhatsApp 联系方式 <span className="text-red-500">*</span></label>
+                <input value={form.contact} onChange={(e) => set("contact", e.target.value)}
+                  placeholder="e.g. WhatsApp 01X-XXXXXXX or just 'Message me on the platform'"
+                  className={`w-full px-3 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition ${errors.contact ? "border-red-400 bg-red-50" : "border-border bg-muted/30 focus:border-primary"}`} />
+                {errors.contact && <p className="text-xs text-red-600 mt-1 flex items-center gap-1"><AlertCircle size={11} />{errors.contact}</p>}
+              </div>
+            </div>
+
+            <hr className="border-border" />
+
+            {/* Preview strip */}
+            <div className="bg-muted/40 rounded-xl p-4 border border-border">
+              <p className="text-xs font-semibold text-muted-foreground mb-3 uppercase tracking-wider">Listing Preview 预览</p>
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-14 rounded-xl overflow-hidden bg-primary/10 flex items-center justify-center flex-shrink-0 border border-border">
+                  {photos[0]
+                    ? <img src={photos[0]} alt="" className="w-full h-full object-cover" />
+                    : <BookMarked size={18} className="text-primary/40" />
+                  }
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold text-sm truncate">{form.titleEN || "Book title will appear here"}</p>
+                  {form.titleCN && <p className="text-xs text-muted-foreground">{form.titleCN}</p>}
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {form.subject && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground font-medium">{form.subject}</span>}
+                    {form.grade && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground font-medium">{form.grade}</span>}
+                    {form.condition && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-green-100 text-green-700 font-medium">{form.condition}</span>}
+                  </div>
+                </div>
+                <div className="text-right flex-shrink-0">
+                  <p className="font-extrabold text-sm text-primary">{form.isFree ? "FREE" : form.price ? `RM ${form.price}` : "—"}</p>
+                  <p className="text-[10px] text-muted-foreground">{user?.name}</p>
+                  {photos.length > 0 && <p className="text-[10px] text-primary">{photos.length} photo{photos.length > 1 ? "s" : ""}</p>}
+                </div>
+              </div>
+            </div>
+
+            <Button type="submit" size="lg" className="w-full h-12 text-base" disabled={submitting}>
+              {submitting ? (
+                <span className="flex items-center gap-2"><RefreshCcw size={16} className="animate-spin" /> Publishing…</span>
+              ) : (
+                "Publish Listing 发布上架"
+              )}
+            </Button>
+            <p className="text-center text-xs text-muted-foreground">
+              By publishing, you agree to meet buyers on campus safely and honestly represent your book's condition.
+            </p>
+          </form>
+        </motion.div>
+      </main>
+    </div>
+  );
+}

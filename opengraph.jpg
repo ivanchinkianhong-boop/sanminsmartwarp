@@ -1,0 +1,559 @@
+import { useState, useEffect } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { useLocation } from "wouter";
+import {
+  ArrowLeft, BookOpen, Megaphone, LayoutGrid, Trash2,
+  Plus, Edit2, CheckCircle2, AlertCircle, Save, X,
+  ToggleLeft, ToggleRight, RefreshCcw, Shield, Users,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/lib/auth";
+import { STATIC_BOOKS, getStoredListings, type StoredListing, type UnifiedBook } from "@/lib/books";
+import {
+  getAnnouncements, createAnnouncement, updateAnnouncement, deleteAnnouncement,
+  saveBookOverride, getBookOverrides, resetBookOverride,
+  type Announcement, type AnnouncementType,
+} from "@/lib/admin";
+
+type AdminTab = "listings" | "books" | "announcements" | "users";
+
+function Toast({ msg, ok }: { msg: string; ok: boolean }) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: -12 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -12 }}
+      className={`fixed top-4 right-4 z-[300] flex items-center gap-2 px-4 py-3 rounded-xl shadow-lg text-sm font-medium ${ok ? "bg-primary text-white" : "bg-red-600 text-white"}`}
+    >
+      {ok ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+      {msg}
+    </motion.div>
+  );
+}
+
+const TABS: { id: AdminTab; label: string; cn: string; icon: React.ReactNode }[] = [
+  { id: "listings", label: "Listings", cn: "书本列表", icon: <BookOpen size={15} /> },
+  { id: "books", label: "Static Books", cn: "内置书本", icon: <LayoutGrid size={15} /> },
+  { id: "announcements", label: "Announcements", cn: "公告", icon: <Megaphone size={15} /> },
+  { id: "users", label: "Users", cn: "用户", icon: <Users size={15} /> },
+];
+
+const NOTIF_COLORS: Record<AnnouncementType, string> = {
+  info: "bg-blue-50 border-blue-200 text-blue-800",
+  success: "bg-green-50 border-green-200 text-green-800",
+  warning: "bg-amber-50 border-amber-200 text-amber-800",
+  urgent: "bg-red-50 border-red-200 text-red-800",
+};
+
+const CONDITIONS = ["Like New", "Good", "Fair", "Poor"];
+const GRADES = ["Junior 1", "Junior 2", "Junior 3", "Senior 1", "Senior 2", "Senior 3"];
+
+function ListingsTab({ toast }: { toast: (m: string, ok: boolean) => void }) {
+  const [listings, setListings] = useState<StoredListing[]>([]);
+  const [editId, setEditId] = useState<number | null>(null);
+  const [editData, setEditData] = useState<Partial<StoredListing>>({});
+
+  function load() {
+    setListings(getStoredListings());
+  }
+  useEffect(load, []);
+
+  function deleteListing(id: number) {
+    if (!confirm("Delete this listing?")) return;
+    const updated = listings.filter((l) => l.id !== id);
+    localStorage.setItem("smart_swap_listings", JSON.stringify(updated));
+    setListings(updated);
+    toast("Listing deleted.", true);
+  }
+
+  function startEdit(l: StoredListing) {
+    setEditId(l.id);
+    setEditData({ titleEN: l.titleEN, titleCN: l.titleCN, price: l.price, description: l.description, location: l.location, condition: l.condition, isFree: l.isFree });
+  }
+
+  function saveEdit() {
+    const updated = listings.map((l) => l.id === editId ? { ...l, ...editData } : l);
+    localStorage.setItem("smart_swap_listings", JSON.stringify(updated));
+    setListings(updated);
+    setEditId(null);
+    toast("Listing updated.", true);
+  }
+
+  if (listings.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-20 gap-3 text-center">
+        <BookOpen size={36} className="text-muted-foreground/30" />
+        <p className="text-sm text-muted-foreground">No user listings yet.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-muted-foreground">{listings.length} user listing{listings.length !== 1 ? "s" : ""}</p>
+        <button onClick={load} className="flex items-center gap-1 text-xs text-primary hover:underline">
+          <RefreshCcw size={12} /> Refresh
+        </button>
+      </div>
+
+      {listings.map((l) => (
+        <div key={l.id} className="border border-border rounded-xl overflow-hidden">
+          {editId === l.id ? (
+            <div className="p-4 space-y-3 bg-muted/20">
+              <p className="text-xs font-bold text-primary uppercase tracking-wide">Editing Listing #{l.id}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold block mb-1">Title (EN)</label>
+                  <input value={editData.titleEN ?? ""} onChange={(e) => setEditData((d) => ({ ...d, titleEN: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold block mb-1">Title (CN)</label>
+                  <input value={editData.titleCN ?? ""} onChange={(e) => setEditData((d) => ({ ...d, titleCN: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold block mb-1">Price (RM)</label>
+                  <input type="number" value={editData.price ?? ""} onChange={(e) => setEditData((d) => ({ ...d, price: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold block mb-1">Location</label>
+                  <input value={editData.location ?? ""} onChange={(e) => setEditData((d) => ({ ...d, location: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold block mb-1">Condition</label>
+                  <select value={editData.condition ?? ""} onChange={(e) => setEditData((d) => ({ ...d, condition: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30">
+                    {CONDITIONS.map((c) => <option key={c}>{c}</option>)}
+                  </select>
+                </div>
+                <div className="flex items-center gap-2 pt-5">
+                  <input type="checkbox" id="isFree" checked={editData.isFree ?? false} onChange={(e) => setEditData((d) => ({ ...d, isFree: e.target.checked }))} className="rounded" />
+                  <label htmlFor="isFree" className="text-sm font-medium">Free item</label>
+                </div>
+              </div>
+              <div>
+                <label className="text-xs font-semibold block mb-1">Description</label>
+                <textarea value={editData.description ?? ""} onChange={(e) => setEditData((d) => ({ ...d, description: e.target.value }))} rows={3}
+                  className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 resize-none" />
+              </div>
+              <div className="flex gap-2">
+                <Button size="sm" onClick={saveEdit} className="gap-1.5"><Save size={12} /> Save</Button>
+                <button onClick={() => setEditId(null)} className="px-3 py-1.5 text-sm rounded-lg border border-border hover:bg-muted/50 transition-colors">Cancel</button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-start gap-3 p-4">
+              {l.photos?.[0] && (
+                <img src={l.photos[0]} alt={l.titleEN} className="w-14 h-14 rounded-lg object-cover flex-shrink-0" />
+              )}
+              <div className="flex-1 min-w-0">
+                <p className="font-semibold text-sm truncate">{l.titleEN}</p>
+                <p className="text-xs text-muted-foreground">{l.titleCN} · {l.seller} · {l.sellerGrade}</p>
+                <div className="flex items-center gap-2 mt-1 flex-wrap">
+                  <span className="text-xs font-bold text-primary">{l.isFree ? "FREE" : `RM ${l.price}`}</span>
+                  <span className="text-xs text-muted-foreground">· {l.condition}</span>
+                  <span className="text-xs text-muted-foreground">· {l.location}</span>
+                  <span className="text-xs text-muted-foreground">· {l.grade}</span>
+                </div>
+              </div>
+              <div className="flex gap-2 flex-shrink-0">
+                <button onClick={() => startEdit(l)}
+                  className="w-8 h-8 rounded-lg border border-border flex items-center justify-center text-muted-foreground hover:text-primary hover:border-primary transition-colors">
+                  <Edit2 size={13} />
+                </button>
+                <button onClick={() => deleteListing(l.id)}
+                  className="w-8 h-8 rounded-lg border border-border flex items-center justify-center text-muted-foreground hover:text-red-500 hover:border-red-300 transition-colors">
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function BooksTab({ toast }: { toast: (m: string, ok: boolean) => void }) {
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editData, setEditData] = useState<Partial<UnifiedBook>>({});
+  const [overrides, setOverrides] = useState(getBookOverrides);
+  const [, rerender] = useState(0);
+
+  function startEdit(b: UnifiedBook) {
+    setEditId(b.id);
+    setEditData({ title: b.title, titleCN: b.titleCN, subject: b.subject, grade: b.grade, condition: b.condition, price: b.price, isFree: b.isFree, seller: b.seller, location: b.location, description: b.description });
+  }
+
+  function saveEdit() {
+    if (!editId) return;
+    saveBookOverride(editId, editData);
+    setOverrides(getBookOverrides());
+    setEditId(null);
+    rerender((n) => n + 1);
+    toast("Book updated.", true);
+  }
+
+  function handleReset(id: string) {
+    if (!confirm("Reset this book to its original content?")) return;
+    resetBookOverride(id);
+    setOverrides(getBookOverrides());
+    rerender((n) => n + 1);
+    toast("Book reset to original.", true);
+  }
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">Editing overrides for the 12 built-in catalogue books. Changes are visible to all users immediately.</p>
+      {STATIC_BOOKS.map((orig) => {
+        const o = overrides[orig.id] ?? {};
+        const b = { ...orig, ...o };
+        const isEdited = !!overrides[orig.id];
+        return (
+          <div key={b.id} className="border border-border rounded-xl overflow-hidden">
+            {editId === b.id ? (
+              <div className="p-4 space-y-3 bg-muted/20">
+                <p className="text-xs font-bold text-primary uppercase tracking-wide">Editing: {orig.title}</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-semibold block mb-1">Title (EN)</label>
+                    <input value={editData.title ?? ""} onChange={(e) => setEditData((d) => ({ ...d, title: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold block mb-1">Title (CN)</label>
+                    <input value={editData.titleCN ?? ""} onChange={(e) => setEditData((d) => ({ ...d, titleCN: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold block mb-1">Subject</label>
+                    <input value={editData.subject ?? ""} onChange={(e) => setEditData((d) => ({ ...d, subject: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold block mb-1">Grade</label>
+                    <select value={editData.grade ?? ""} onChange={(e) => setEditData((d) => ({ ...d, grade: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30">
+                      {GRADES.map((g) => <option key={g}>{g}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold block mb-1">Condition</label>
+                    <select value={editData.condition ?? ""} onChange={(e) => setEditData((d) => ({ ...d, condition: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30">
+                      {CONDITIONS.map((c) => <option key={c}>{c}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold block mb-1">Seller</label>
+                    <input value={editData.seller ?? ""} onChange={(e) => setEditData((d) => ({ ...d, seller: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold block mb-1">Location</label>
+                    <input value={editData.location ?? ""} onChange={(e) => setEditData((d) => ({ ...d, location: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold block mb-1">Price (RM)</label>
+                    <input type="number" value={editData.price ?? 0} onChange={(e) => setEditData((d) => ({ ...d, price: Number(e.target.value) }))}
+                      className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
+                  </div>
+                  <div className="flex items-center gap-2 pt-5">
+                    <input type="checkbox" id={`free-${b.id}`} checked={editData.isFree ?? false} onChange={(e) => setEditData((d) => ({ ...d, isFree: e.target.checked }))} className="rounded" />
+                    <label htmlFor={`free-${b.id}`} className="text-sm font-medium">Free item</label>
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs font-semibold block mb-1">Description</label>
+                  <textarea value={editData.description ?? ""} onChange={(e) => setEditData((d) => ({ ...d, description: e.target.value }))} rows={3}
+                    className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 resize-none" />
+                </div>
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={saveEdit} className="gap-1.5"><Save size={12} /> Save</Button>
+                  <button onClick={() => setEditId(null)} className="px-3 py-1.5 text-sm rounded-lg border border-border hover:bg-muted/50 transition-colors">Cancel</button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3 p-4">
+                <div className={`w-12 h-12 rounded-lg ${b.cover ?? "bg-primary/10"} flex-shrink-0 flex items-center justify-center`}>
+                  <BookOpen size={20} className="text-primary/60" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <p className="font-semibold text-sm truncate">{b.title}</p>
+                    {isEdited && <span className="text-[10px] bg-amber-100 text-amber-700 font-bold px-1.5 py-0.5 rounded-full flex-shrink-0">EDITED</span>}
+                  </div>
+                  <p className="text-xs text-muted-foreground">{b.titleCN} · {b.grade} · {b.subject}</p>
+                  <p className="text-xs font-bold text-primary">{b.isFree ? "FREE" : `RM ${b.price}`} · {b.condition}</p>
+                </div>
+                <div className="flex gap-2 flex-shrink-0">
+                  <button onClick={() => startEdit(b)}
+                    className="w-8 h-8 rounded-lg border border-border flex items-center justify-center text-muted-foreground hover:text-primary hover:border-primary transition-colors">
+                    <Edit2 size={13} />
+                  </button>
+                  {isEdited && (
+                    <button onClick={() => handleReset(b.id)}
+                      className="w-8 h-8 rounded-lg border border-border flex items-center justify-center text-muted-foreground hover:text-amber-500 hover:border-amber-300 transition-colors"
+                      title="Reset to original">
+                      <RefreshCcw size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function AnnouncementsTab({ userEmail, toast }: { userEmail: string; toast: (m: string, ok: boolean) => void }) {
+  const [announcements, setAnnouncements] = useState<Announcement[]>(getAnnouncements);
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState({ title: "", body: "", type: "info" as AnnouncementType });
+
+  function reload() { setAnnouncements(getAnnouncements()); }
+
+  function handleCreate() {
+    if (!form.title.trim() || !form.body.trim()) { toast("Title and body are required.", false); return; }
+    createAnnouncement({ title: form.title.trim(), body: form.body.trim(), type: form.type, createdBy: userEmail, active: true });
+    setForm({ title: "", body: "", type: "info" });
+    setCreating(false);
+    reload();
+    toast("Announcement posted!", true);
+  }
+
+  function handleToggle(id: string, active: boolean) {
+    updateAnnouncement(id, { active });
+    reload();
+  }
+
+  function handleDelete(id: string) {
+    if (!confirm("Delete this announcement?")) return;
+    deleteAnnouncement(id);
+    reload();
+    toast("Announcement deleted.", true);
+  }
+
+  const typeOptions: { value: AnnouncementType; label: string; color: string }[] = [
+    { value: "info", label: "Info (Blue)", color: "text-blue-600" },
+    { value: "success", label: "Success (Green)", color: "text-green-600" },
+    { value: "warning", label: "Warning (Amber)", color: "text-amber-600" },
+    { value: "urgent", label: "Urgent (Red)", color: "text-red-600" },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-muted-foreground">
+          {announcements.filter((a) => a.active).length} active · {announcements.length} total
+        </p>
+        <Button size="sm" onClick={() => setCreating(true)} className="gap-1.5">
+          <Plus size={13} /> New Announcement
+        </Button>
+      </div>
+
+      <AnimatePresence>
+        {creating && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="border-2 border-primary/30 rounded-xl p-4 space-y-3 bg-primary/5"
+          >
+            <p className="text-sm font-bold text-primary">New Announcement 新公告</p>
+            <div>
+              <label className="text-xs font-semibold block mb-1">Title 标题</label>
+              <input value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} placeholder="e.g. Campus Book Fair this Friday!"
+                className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30" />
+            </div>
+            <div>
+              <label className="text-xs font-semibold block mb-1">Body 内容</label>
+              <textarea value={form.body} onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))} rows={3}
+                placeholder="Details of the announcement…"
+                className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 resize-none" />
+            </div>
+            <div>
+              <label className="text-xs font-semibold block mb-1">Type 类型</label>
+              <select value={form.type} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value as AnnouncementType }))}
+                className="w-full px-3 py-2 rounded-lg border border-border bg-white text-sm focus:outline-none focus:ring-2 focus:ring-primary/30">
+                {typeOptions.map((t) => (
+                  <option key={t.value} value={t.value}>{t.label}</option>
+                ))}
+              </select>
+            </div>
+            <div className="flex gap-2">
+              <Button size="sm" onClick={handleCreate} className="gap-1.5"><Megaphone size={12} /> Post</Button>
+              <button onClick={() => setCreating(false)} className="px-3 py-1.5 text-sm rounded-lg border border-border hover:bg-muted/50">Cancel</button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {announcements.length === 0 && (
+        <div className="flex flex-col items-center py-16 gap-3 text-center">
+          <Megaphone size={36} className="text-muted-foreground/30" />
+          <p className="text-sm text-muted-foreground">No announcements yet. Post one above!</p>
+        </div>
+      )}
+
+      <div className="space-y-3">
+        {announcements.map((a) => (
+          <div key={a.id} className={`rounded-xl border p-4 ${NOTIF_COLORS[a.type]} ${!a.active ? "opacity-50" : ""}`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <p className="font-bold text-sm">{a.title}</p>
+                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full uppercase ${a.active ? "bg-green-500/20 text-green-700" : "bg-gray-200 text-gray-500"}`}>
+                    {a.active ? "Live" : "Hidden"}
+                  </span>
+                </div>
+                <p className="text-xs mt-0.5 opacity-80 leading-relaxed">{a.body}</p>
+                <p className="text-[10px] mt-1.5 opacity-60">Posted by {a.createdBy} · {new Date(a.createdAt).toLocaleDateString()}</p>
+              </div>
+              <div className="flex gap-2 flex-shrink-0">
+                <button onClick={() => handleToggle(a.id, !a.active)}
+                  className="w-8 h-8 rounded-lg border border-current/20 flex items-center justify-center hover:bg-black/10 transition-colors"
+                  title={a.active ? "Hide" : "Show"}>
+                  {a.active ? <ToggleRight size={14} /> : <ToggleLeft size={14} />}
+                </button>
+                <button onClick={() => handleDelete(a.id)}
+                  className="w-8 h-8 rounded-lg border border-current/20 flex items-center justify-center hover:bg-red-500/20 transition-colors"
+                  title="Delete">
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function UsersTab({ toast }: { toast: (m: string, ok: boolean) => void }) {
+  const { allAccounts, grantAdmin, revokeAdmin } = useAuth();
+  const accounts = allAccounts();
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">{accounts.length} account{accounts.length !== 1 ? "s" : ""} on this device</p>
+      {accounts.length === 0 && (
+        <div className="flex flex-col items-center py-16 gap-3">
+          <Users size={36} className="text-muted-foreground/30" />
+          <p className="text-sm text-muted-foreground">No accounts found on this device.</p>
+        </div>
+      )}
+      {accounts.map((acc) => (
+        <div key={acc.email} className="flex items-center gap-3 p-4 rounded-xl border border-border bg-muted/20">
+          <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center font-bold text-primary text-sm flex-shrink-0">
+            {acc.name[0]?.toUpperCase()}
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="font-semibold text-sm truncate">{acc.name}</p>
+            <p className="text-xs text-muted-foreground truncate">{acc.email} · {acc.classGrade}</p>
+          </div>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {acc.isAdmin && (
+              <span className="text-[10px] bg-primary/10 text-primary font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
+                <Shield size={9} /> Admin
+              </span>
+            )}
+            <button
+              onClick={() => {
+                const res = acc.isAdmin ? revokeAdmin(acc.email) : grantAdmin(acc.email);
+                toast(res.ok ? (acc.isAdmin ? "Admin revoked." : "Admin granted!") : (res.error ?? "Error"), res.ok);
+              }}
+              className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition-colors ${
+                acc.isAdmin
+                  ? "border-red-300 text-red-600 hover:bg-red-50"
+                  : "border-primary/30 text-primary hover:bg-primary/5"
+              }`}
+            >
+              {acc.isAdmin ? "Revoke Admin" : "Grant Admin"}
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function Admin() {
+  const { user, isLoggedIn } = useAuth();
+  const [, navigate] = useLocation();
+  const [tab, setTab] = useState<AdminTab>("listings");
+  const [toast, setToastState] = useState<{ msg: string; ok: boolean } | null>(null);
+
+  function showToast(msg: string, ok: boolean) {
+    setToastState({ msg, ok });
+    setTimeout(() => setToastState(null), 3000);
+  }
+
+  useEffect(() => {
+    if (!isLoggedIn) { navigate("/"); return; }
+    if (!user?.isAdmin) { navigate("/"); }
+  }, [isLoggedIn, user?.isAdmin, navigate]);
+
+  if (!isLoggedIn || !user?.isAdmin) return null;
+
+  return (
+    <div className="min-h-screen bg-background">
+      <AnimatePresence>{toast && <Toast msg={toast.msg} ok={toast.ok} />}</AnimatePresence>
+
+      {/* Header */}
+      <div className="sticky top-0 z-50 bg-white/95 backdrop-blur border-b border-border">
+        <div className="max-w-4xl mx-auto px-4 py-3 flex items-center gap-3">
+          <button onClick={() => navigate("/")} className="w-8 h-8 rounded-lg hover:bg-muted/60 flex items-center justify-center transition-colors">
+            <ArrowLeft size={16} />
+          </button>
+          <div className="flex items-center gap-2">
+            <Shield size={18} className="text-primary" />
+            <h1 className="font-extrabold text-base">Admin Panel 管理员</h1>
+          </div>
+          <span className="ml-auto text-xs text-muted-foreground">{user.email}</span>
+        </div>
+
+        {/* Tabs */}
+        <div className="max-w-4xl mx-auto px-4 flex gap-1 pb-2 overflow-x-auto">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-semibold whitespace-nowrap transition-colors ${
+                tab === t.id ? "bg-primary text-white" : "text-muted-foreground hover:bg-muted/50"
+              }`}
+            >
+              {t.icon}
+              {t.label}
+              <span className="text-[10px] opacity-60 hidden sm:inline">· {t.cn}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="max-w-4xl mx-auto px-4 py-6">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={tab}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.15 }}
+          >
+            {tab === "listings" && <ListingsTab toast={showToast} />}
+            {tab === "books" && <BooksTab toast={showToast} />}
+            {tab === "announcements" && <AnnouncementsTab userEmail={user.email} toast={showToast} />}
+            {tab === "users" && <UsersTab toast={showToast} />}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+}
